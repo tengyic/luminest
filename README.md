@@ -168,59 +168,83 @@ Environment and provider options are documented in [`docs/LOCAL_SERVICES.md`](ha
 
 Evidence is committed, dated and machine-readable in [`docs/evidence/`](docs/evidence/README.md). **Every row states what it covers, how much that is, the commit it was measured on, and how to reproduce it.** A number without those four is not a measurement; it is a recollection, and this table no longer publishes any.
 
+**Binding rule (spec §3.4, enforced by [`harness/backend/tests/test_evidence_binding.py`](harness/backend/tests/test_evidence_binding.py)).** A number may lead this page only when its commit is an ancestor of the current branch *and* its runner exists in that tree. The Closed-Alpha numbers below were measured on `feature/a11y-i18n@4a83d86`; that branch was not merged when this page was published, and `main` does not contain `quality_gate.py`, `alpha_e2e_gate.py` or `live_voice.py`. They are therefore archived evidence, not a claim about `main`, and are kept under a separate heading for that reason. The guard fails the suite if an off-branch number returns to the authoritative table.
+
 | Check | Date | Covers | Commit | Result |
 |---|---|---|---|---|
-| **Closed-Alpha end-to-end gate** | 2026-11-15 | A real AP Psychology course, registration → analysis report, over HTTP | `4a83d86` | **47 / 47 checks passed**, 0 failed steps. Rejects an HTTP-200-only pass: model-backed answer, `stage_surface` + `whiteboard_write` both dispatched, real MP3, ASR `transport: stream`, shipped-image attribution, cross-account 404. [Evidence](docs/evidence/closed-alpha-2026-11-15/) |
-| Backend suite — **Closed-Alpha final** | 2026-11-15 | all backend tests, 2,453 collected, one process | `4a83d86` | **2,451 passed / 0 failed / 2 skipped**, 19 m 33 s, `PYTHONPATH`/`NODE_OPTIONS` shims excluded. [Log, json and attribution](docs/evidence/closed-alpha-2026-11-15/) |
-| Frozen backend smoke | 2026-11-15 | `package.py --backend-only`, frozen binary | `4a83d86` | **11/11** — produced the 72 MB arm64 bundle whose sha256 is `52b4a5f5…c28008`; unchanged by the rows below |
-| Native UI layer (gate layer 3) — **supersedes the 2026-11-12 row below** | 2026-11-14 | 10 golden journeys in the rebuilt real app | `60a70bd` | **10/10** — `journeyGate.allGreen`, `appExitCode=0`, `databaseVerified: true`. [Raw summary](docs/evidence/closed-alpha-2026-11-15/native-run-summary-2026-11-14.json) |
-| Backend suite — shipping branch, **after** the fix | 2026-11-12 | all 122 test files, 2,291 collected | `c35d24f` | **2,289 passed / 0 failed / 2 skipped**, 8 warnings, 14 m 49 s, `PYTEST_EXIT=0`. The two skips are explicit opt-in live-provider smokes. [Raw log, collection and reproduction](docs/evidence/full-suite-2026-11-12/) |
-| Backend suite — shipping branch, before the fix | 2026-11-11 | all 122 test files, 2,291 collected | `ab8bcda` | **2,286 passed / 3 failed / 2 skipped.** All three failures were real and were fixed in `a7bfb6d`; the aggregate after the fix is the row above, not an inference |
 | Backend suite — `main` | 2026-11-11 | all 101 test files, 1,838 collected | `bbbe2e4` | **1,835 passed / 1 failed / 2 skipped.** The one failure is `test_packaging_manifest` comparing `requirements.txt` against the *local* venv (Pillow 13.0.0 installed vs 12.3.0 declared, python-multipart 0.0.31 vs 0.0.22) — an environment artefact, not code on `main` |
-| Release gate, **layers 1–2 only** | 2026-11-11 | **9 of 122 test files (7.4%)**: 66 unit + 47 integration | `a7bfb6d` | **PASS** — 113 passed, 0 failed, 0 skipped, 71 s. This is a *subset*, chosen for speed; it is not the suite |
+
+That row is the only full-suite number whose commit (`bbbe2e4`) is an ancestor of
+`main`. It is **not green** and is not presented as green. The `main` tree has no
+gate runner of its own: `quality_gate.py`, `alpha_e2e_gate.py` and `live_voice.py`
+live only on `feature/a11y-i18n`.
+
+### Archived evidence from the development branch — not reproducible on `main`
+
+The following numbers were measured on `feature/a11y-i18n`, which had **not been
+merged** when this page was published. Their commits are not ancestors of `main`
+and their runners do not exist in this tree. They are kept because the raw output
+is real and dated, not because `main` can reproduce them. Reproduce by checking
+out the cited commit on that branch.
+
+| Check | Date | Covers | Commit (off-branch) | Result |
+|---|---|---|---|---|
+| Closed-Alpha end-to-end gate | 2026-11-15 | A real AP Psychology course, registration → analysis report, over HTTP | `4a83d86` | **47 / 47 checks passed**, 0 failed steps. Rejects an HTTP-200-only pass: model-backed answer, `stage_surface` + `whiteboard_write` both dispatched, real MP3, ASR `transport: stream`, shipped-image attribution, cross-account 404. [Evidence](docs/evidence/closed-alpha-2026-11-15/) |
+| Backend suite — Closed-Alpha final | 2026-11-15 | all backend tests, 2,453 collected, one process | `4a83d86` | **2,451 passed / 0 failed / 2 skipped**, 19 m 33 s, `PYTHONPATH`/`NODE_OPTIONS` shims excluded. [Log, json and attribution](docs/evidence/closed-alpha-2026-11-15/) |
+| Frozen backend smoke | 2026-11-15 | `package.py --backend-only`, frozen binary | `4a83d86` | **11/11** — produced the 72 MB arm64 bundle whose sha256 is `52b4a5f5…c28008`; unchanged by the rows below |
+| Native UI layer (gate layer 3) | 2026-11-14 | 10 golden journeys in the rebuilt real app | `60a70bd` | **10/10** — `journeyGate.allGreen`, `appExitCode=0`, `databaseVerified: true`. [Raw summary](docs/evidence/closed-alpha-2026-11-15/native-run-summary-2026-11-14.json) |
+| Backend suite — shipping branch, after the fix | 2026-11-12 | all 122 test files, 2,291 collected | `c35d24f` | **2,289 passed / 0 failed / 2 skipped**, 8 warnings, 14 m 49 s, `PYTEST_EXIT=0`. The two skips are explicit opt-in live-provider smokes. [Raw log, collection and reproduction](docs/evidence/full-suite-2026-11-12/) |
+| Backend suite — shipping branch, before the fix | 2026-11-11 | all 122 test files, 2,291 collected | `ab8bcda` | **2,286 passed / 3 failed / 2 skipped.** All three failures were real and were fixed in `a7bfb6d`; the aggregate after the fix is the row above, not an inference |
+| Release gate, layers 1–2 only | 2026-11-11 | **9 of 122 test files (7.4%)**: 66 unit + 47 integration | `a7bfb6d` | **PASS** — 113 passed, 0 failed, 0 skipped, 71 s. This is a *subset*, chosen for speed; it is not the suite |
 | First-person acceptance run | 2026-11-11 | 29 steps, fresh database, unseen topic, provider explicitly unconfigured | `a7bfb6d` | **29 / 29 steps passed** |
 | Native UI layer (gate layer 3) | 2026-11-12 | 10 golden journeys in the rebuilt real app, with an isolated backend and database | `c35d24f` | **NOT GREEN — 6 passed / 1 blocked / 3 failed / 0 gaps**, 3 m 03 s, `databaseVerified: true`. J4 is blocked (no review due on a fresh account); J8/J9/J10 failed. [Evidence and per-journey notes](docs/evidence/native-layer3-2026-11-12/) |
 
-The four newest rows above are from the shipping branch `feature/a11y-i18n`
-(`4a83d86`, plus `60a70bd` for the native fix), **not** from `main` — the same
-branch/commit convention as the older `c35d24f` row. Their raw, redacted outputs and
-the per-number attribution are in [`docs/evidence/closed-alpha-2026-11-15/`](docs/evidence/closed-alpha-2026-11-15/). The 2026-11-12 native row is kept as history; it was superseded by the 10/10 run. The capability register still lists 12 `partial` and 2 `external` items, so no row here claims full coverage. A public landing page does exist and was probed on 2026-11-17 (403 without a share code, 200 with one, `/api/health` reporting `1.4.0-beta.1`), but the build download needs a redeemed token and no external learner has been onboarded against a remote backend — see the SUMMARY for the exact probe table.
+The capability register still lists 12 `partial` and 2 `external` items, so no row
+here claims full coverage. A public landing page does exist and was probed on
+2026-11-17 (403 without a share code, 200 with one, `/api/health` reporting
+`1.4.0-beta.1`), but the build download needs a redeemed token and no external
+learner has been onboarded against a remote backend — see the SUMMARY for the
+exact probe table.
 
-Reproduce, in order:
+Reproduce on `main`:
 
 ```sh
-# Closed-Alpha final suite (the 2026-11-15 row: 19m33s). Both host shims must be
-# excluded: PYTHONPATH injects the broker sitecustomize.py, NODE_OPTIONS injects a
-# Node preload whose broker credential expires on a long run (5 false failures).
-cd harness/backend
-env -u PYTHONPATH -u NODE_OPTIONS .venv/bin/python -m pytest -q \
-  --basetemp=.pytest-basetemp-XXXX -p no:cacheprovider
-
-# the full suite, one process (the 2026-11-12 row: 14m49s on this host).
-# TMPDIR and --basetemp must be inside the workspace; PYTHONPATH must be unset.
+# The only authoritative row above -- the 2026-11-11 `main` suite. It has one
+# environment-artefact failure; re-run it rather than quoting the old 1,835 from
+# memory. Both host shims must be excluded: PYTHONPATH injects the broker
+# sitecustomize.py and NODE_OPTIONS injects a Node preload with an expiring
+# credential. TMPDIR and --basetemp must be inside the workspace.
 mkdir -p outputs/qa/tmp
 cd harness/backend
-env -u PYTHONPATH TMPDIR="<workspace>/outputs/qa/tmp" PYTHONDONTWRITEBYTECODE=1 \
-  .venv/bin/python -m pytest -q -rs -p no:cacheprovider \
+env -u PYTHONPATH -u NODE_OPTIONS TMPDIR="<workspace>/outputs/qa/tmp" \
+  PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -rs -p no:cacheprovider \
   --basetemp="<workspace>/outputs/qa/bt"
 
-# sharded alternative if a busy machine kills the single process
-cd harness/backend
+# Sharded alternative if a busy machine kills the single process.
 for f in tests/test_*.py; do echo "$f"; done | split -l 31 - chunk-
 for c in chunk-*; do env -u PYTHONPATH .venv/bin/python -m pytest -q -p no:cacheprovider \
   --basetemp="<workspace>/outputs/qa/pt-$(basename $c)" $(cat $c | tr '\n' ' '); done
+```
 
-# the gate as published (the runner lives on feature/a11y-i18n, not on main)
+To reproduce the **archived** Closed-Alpha and gate numbers, check out
+`feature/a11y-i18n` at the cited commit first. On `main` those runners do not
+exist:
+
+```sh
+git checkout 4a83d86                 # feature branch commit, not an ancestor of main
+cd harness && python3 scripts/alpha_e2e_gate.py --base http://127.0.0.1:<port> --course ap_psychology
 cd harness && python3 scripts/quality_gate.py --layers 1,2
-
-# layer 3: rebuild first, then drive the ten journeys in a fresh output directory
 cd harness/native && env -u PYTHONPATH swift build --disable-sandbox
 cd .. && env -u PYTHONPATH backend/.venv/bin/python scripts/native_qa.py --journeys \
   --app native/.build/debug/LearningHarness \
   --backend-python backend/.venv/bin/python --port 8891 \
   --output <fresh-empty-directory> --timeout 900
+```
 
-# the journey: needs a backend on --base-url, started with a fresh data dir
+The archived first-person run needs a backend on `--base-url`, started with a
+fresh data directory:
+
+```sh
 HARNESS_ENV=test HARNESS_TUTOR_PROVIDER= \
   python3 harness/scripts/first_person_run.py --base-url http://127.0.0.1:8798 \
   --database /tmp/fp/h.sqlite3 --output /tmp/fp-out
@@ -232,7 +256,7 @@ It is **not** a like-for-like improvement on the earlier 17/20 run: the runner i
 
 **Known limitations, stated plainly:**
 
-- **No model, no generation.** A fresh clone boots *unconfigured*: a small configuration layer takes a provider, model and key at runtime (`/api/v1/settings/model-config`, four presets, no restart), but nothing requires you to set one. Until you do, the tutor teaches from retrieved curriculum, which is genuinely useful for a concept the pack covers and refuses — with a named reason — for a topic it has never seen. `HARNESS_TUTOR_PROVIDER=offline` no longer exists; production refuses to boot without a model.
+- **No model, no generation.** A fresh clone boots *unconfigured*: a small configuration layer takes a provider, model and key at runtime (`/api/v1/settings/model-config`, four presets, no restart), but nothing requires you to set one in dev/test/desktop. Until you do, the tutor teaches from retrieved curriculum, which is genuinely useful for a concept the pack covers and refuses — with a named reason — for a topic it has never seen. Production is deliberately stricter: `app/config.py` rejects `HARNESS_TUTOR_PROVIDER=offline` and refuses to construct settings without `openai`/`ollama`; `tests/test_config_contract.py` locks that promise to the code.
 - **Content is mostly generated, not authored.** 30 of 2,205 graph nodes carry a hand-written lesson (all in `integrated_math_1`); the other 2,041 get a four-block generated lesson with no worked example, and the tutor says so. The authoring audit has never run (`overlay_concepts: 0` everywhere). Breadth is not depth.
 - **Camera capture and on-camera recording do not exist.** A learner can submit a project with text, a reflection and an AI-use disclosure, and get formative rubric feedback; there is no camera or recording path, and no certified grade. Creativity, collaboration and soft-skills analytics are human-written 0–4 observations with written evidence — null until a person writes one — and a teacher's group observation is an API call, not a native screen.
 - **Simulation execution is unverified in the bundle.** Playwright is deliberately excluded from the shipped app (≈40 MB plus a Chromium download), so the packaged check validates a simulation's licence and URL and reports that runtime behaviour is unknown. `observable` is `false` by construction: free PhET has no telemetry.
