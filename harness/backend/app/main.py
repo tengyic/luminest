@@ -47,6 +47,7 @@ from .harness.teaching import (build_evidence, concept_facts, content_review,
 from .config import Settings
 from . import exam_guard, receipts
 from .api.v1.account import build_router as build_account_router
+from .core import observability
 from .core.errors import install as install_error_handlers
 from .feature_routers import FEATURE_ROUTERS
 from .curriculum import (CONCEPTS, GRAPH_TO_LESSON, LESSON_TARGETS, QUESTIONS,
@@ -875,6 +876,9 @@ def create_app(settings=None):
                   openapi_url=openapi_url, lifespan=lifespan)
     app.state.settings, app.state.engine, app.state.factory = settings, engine, factory
     app.state.mailer = accounts.Mailer.from_env(settings)
+    # JSONL access log + request-correlation context. On by default and local-only:
+    # the only network export is an opt-in OTLP endpoint for internal errors.
+    observability.configure(settings.data_dir, settings.environment)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
 
     @app.middleware('http')
@@ -990,6 +994,40 @@ def create_app(settings=None):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         return response
+
+    # Registered after ``boundaries`` so it wraps it: an early 400/413/415 from the
+    # boundary is logged with the same request id as a route's 200 or 500.
+    @app.middleware('http')
+    async def observability_context(request, call_next):
+        supplied = request.headers.get('x-request-id', '')
+        rid = observability.set_request_id(supplied) if supplied else observability.new_request_id()
+        started = time.perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        except Exception:
+            status = 500
+            raise
+        finally:
+            matched = request.scope.get('route')
+            template = getattr(matched, 'path', request.url.path)
+            code = ''
+            body = getattr(locals().get('response'), 'body', b'') or b''
+            if body:
+                try:
+                    decoded = json.loads(body)
+                    if isinstance(decoded, dict) and isinstance(decoded.get('code'), str):
+                        code = decoded['code']
+                except (ValueError, TypeError):
+                    pass
+            duration = (time.perf_counter() - started) * 1000
+            observability.record_request(method=request.method, path=template,
+                                         status=status, duration_ms=duration,
+                                         code=code, request_id=rid)
+            if 'response' in locals():
+                response.headers['X-Request-Id'] = rid
 
     @app.exception_handler(SQLAlchemyError)
     async def storage_failure(request, exc):
@@ -4913,6 +4951,17 @@ def create_app(settings=None):
             lines.append('recent log: backend.log not found next to the database')
 
         return Response(content='\n'.join(lines) + '\n', media_type='text/plain')
+
+    @app.get(API+'/observability')
+    def observability_report(auth=Depends(authenticated)):
+        """Machine-readable operational snapshot for an authenticated operator.
+
+        Deliberately not public and deliberately not a learner data export: it carries
+        request counts, latency percentiles and the error-code catalogue, never an
+        email address, answer or message. The human-readable equivalent for a learner
+        support message stays ``/api/v1/diagnostics``.
+        """
+        return observability.snapshot()
 
     @app.get(API+'/export')
     def export(auth=Depends(authenticated)):

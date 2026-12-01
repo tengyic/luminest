@@ -13,8 +13,10 @@ system — control flow, algorithms and the exact constants — and the ADRs for
 [ADR-0003](ADR-0003-native-boundaries.md), [ADR-0004](ADR-0004-api-contract-discipline.md),
 [ADR-0005](ADR-0005-database-migration-policy.md),
 [ADR-0006](ADR-0006-no-duplicated-business-logic.md),
-[ADR-0007](ADR-0007-materials-connectors.md) and
-[ADR-0008](ADR-0008-mcp-boundary.md).
+[ADR-0007](ADR-0007-materials-connectors.md),
+[ADR-0008](ADR-0008-mcp-boundary.md),
+[ADR-0009](ADR-0009-observability.md) and
+[ADR-0010](ADR-0010-no-synthetic-teaching-depth.md).
 
 ADR-0005 and ADR-0006 were cited by the ones above but missing until 2026-11-24. They now
 record the policy that was already enforced in code — `backend/scripts/init_db.py` for
@@ -58,6 +60,8 @@ locations. Where a symbol is more stable than its file, the symbol is named
 | **Localisation (interface language and generated content)** | `PATCH /api/v1/preferences` at `backend/app/api/v1/account.py:69` (stores `locale`); the request's `Accept-Language` is turned into generated-content language at `backend/app/main.py:773` · `AppLanguage` at `native/Sources/LearningHarness/Localization.swift:12`, lookup at `native/Sources/LearningHarness/Localization.swift:58`; strings in `native/Sources/LearningHarness/Resources/en.lproj/Localizable.strings` and `native/Sources/LearningHarness/Resources/zh-Hans.lproj/Localizable.strings` | `backend/app/content_locale.py`, `native/Sources/LearningHarness/Localization.swift`, `native/Sources/LearningHarness/Shared/Networking/APIClient.swift` (`acceptLanguage` at `native/Sources/LearningHarness/Shared/Networking/APIClient.swift:68`) | `backend/tests/test_content_locale.py`, `native/Tests/LearningHarnessTests/LocalizationTests.swift`, `native/Tests/LearningHarnessTests/ContentLanguageTests.swift` |
 | **Theming and appearance** | No route — the preference is local. `AppearancePreference` at `native/Sources/LearningHarness/Theme.swift:130`, `TextScale` at `native/Sources/LearningHarness/Theme.swift:105`; the control is in `SettingsPage` at `native/Sources/LearningHarness/ProjectsInsightsSettings.swift:108` | `native/Sources/LearningHarness/Theme.swift`, `native/Sources/LearningHarness/Design.swift` (`Palette`, `Accent`, button styles) | No dedicated test today; the palette is exercised indirectly by `native/Tests/LearningHarnessTests/SidebarBreakpointTests.swift` and the UI tests under `ui-tests/` |
 | **Diagnostics and support report** | `GET /api/v1/diagnostics` at `backend/app/main.py:4072`; `GET /api/v1/health` at `backend/app/main.py:4161` · `DiagnosticsPanel` at `native/Sources/LearningHarness/StateViews.swift:640`; `AppStore.loadDiagnostics()` at `native/Sources/LearningHarness/Shared/State/AppStore+Account.swift:64` | `backend/app/main.py` (the narrow report), `backend/app/learning.py` (`model_status`), `native/Sources/LearningHarness/StateViews.swift` | `backend/tests/test_release_surface.py`, `backend/tests/test_final_contract.py` |
+| **Structured observability** | `GET /api/v1/observability` (authenticated) in `backend/app/main.py`; `X-Request-Id` on every response · no native screen yet — the operator reads JSON or the snapshot | `backend/app/core/observability.py` (catalogue, JSONL, metrics, opt-in OTLP), `backend/app/core/errors.py` (adds `code` to 4xx), `docs/architecture/ADR-0009-observability.md` | `backend/tests/test_observability.py` |
+| **Curriculum depth honesty report** | No HTTP route. CLI: `cd backend && .venv/bin/python scripts/curriculum_depth.py --check` | `backend/scripts/curriculum_depth.py`, `backend/app/curriculum.py` (`authored_share`), `docs/architecture/ADR-0010-no-synthetic-teaching-depth.md` | `backend/tests/test_curriculum_depth.py` |
 | **Data export** | `GET /api/v1/export` at `backend/app/main.py:4119` · `AppStore.exportAccount()` at `native/Sources/LearningHarness/Shared/State/AppStore+Account.swift:51` | `backend/app/main.py` (`export`), `backend/app/db.py` (the tables it serialises), `native/Sources/LearningHarness/Shared/State/AppStore+Account.swift` | `backend/tests/test_api.py`, `backend/tests/test_account_deletion.py` |
 | **Desktop launcher and server discovery** | No route of its own; it probes `GET /api/v1/health` and refuses a server whose `schema_version` differs. `expectedSchemaVersion = 13` at `native/Sources/LearningHarness/BackendLauncher.swift:100` (matches `SCHEMA_VERSION = 13` at `backend/app/db.py:75`), verdict logic at `native/Sources/LearningHarness/BackendLauncher.swift:216` | `native/Sources/LearningHarness/BackendLauncher.swift`, `backend/desktop_entry.py`, `backend/app/config.py` | `native/Tests/LearningHarnessTests/BackendLauncherTests.swift` |
 | **Browser workbench** | `GET /` at `backend/app/web_routes.py:249`; `GET /api/v1/role` at `backend/app/web_routes.py:323`; `GET /api/v1/sims` at `backend/app/web_routes.py:271`; `GET /web/{asset_path}` at `backend/app/web_routes.py:257` | `backend/app/web_routes.py`, `web/app.js`, `web/index.html`, `web/cards.js`, `web/telemetry.js` | `backend/tests/test_web_routes_contract.py`, `backend/tests/test_web_cards_helper.py`, `backend/tests/test_web_telemetry_helper.py` |
@@ -97,20 +101,20 @@ cd harness/backend
 .venv/bin/python scripts/api_surface.py --out /tmp/surface.json
 ```
 
-At schema 13 it reports **274 route registrations** (267 handler functions; some handlers
-serve more than one path, e.g. `/api/v1/health` and `/health`). That number is asserted
+At schema 13 it reports **276 route registrations** (some handlers serve more than one
+path, e.g. `/api/v1/health` and `/health`). That number is asserted
 against `backend/tests/fixtures/api_surface.json` by
 `backend/tests/test_api_surface.py`, so it cannot drift silently again — it once read 226
-here and 244 in the fixture while the app served 274.
+here and 244 in the fixture while the app served 276.
 
 ---
 
 ## How this table was verified
 
 1. **Routes and line numbers.** An AST pass over the 16 route-bearing modules resolved
-   `API + '/…'` constants and printed `path | method | file:line | function` for all 274
+   `API + '/…'` constants and printed `path | method | file:line | function` for all 276
    registrations. The runtime surface was cross-checked with
-   `backend/scripts/api_surface.py` (reports `route_count: 274`), which flattens this
+   `backend/scripts/api_surface.py` (reports `route_count: 276`), which flattens this
    FastAPI build's lazy `_IncludedRouter` objects.
 2. **Swift views and line numbers.** `grep -nE '^(struct|final class) …'` over
    `native/Sources/LearningHarness/**/*.swift` after the `Shared/` + `Features/Board/`

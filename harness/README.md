@@ -39,6 +39,31 @@ simulation) is gated by a single fail-closed licence policy before it is shown.
 >   backend database verified ·
 >   [`outputs/native-qa/journey-full-10/`](outputs/native-qa/journey-full-10).
 
+## Known limits (measured, not asserted)
+
+These are gaps, not achievements. Each is reproducible from this tree and none is
+counted as a pass anywhere above.
+
+- **Teaching depth.** `cd backend && .venv/bin/python scripts/curriculum_depth.py --check`
+  derives the report from the served curriculum. Current state: **2,079 concepts across
+  21 courses; 2,041 generated; 38 with a worked example; 0 with a misconception block;
+  review coverage 1.83%; 2,205 graph nodes, 141 of them with no lesson in any
+  course.** A generated lesson with two concept blocks and four
+  questions is still a lesson, but it is not reviewed depth. The harness deliberately
+  does **not** synthesise worked examples or misconceptions to make this number look
+  better: unverified teaching content would violate spec §3.4. See
+  [`ADR-0010`](docs/architecture/ADR-0010-no-synthetic-teaching-depth.md) for the reporting rule and
+  `backend/tests/test_curriculum_depth.py` for the consistency guard.
+- **Teaching effectiveness.** No A/B gain is claimed. There are no external learners,
+  no sample size and no confidence interval; `/health` reports model availability, not
+  learning outcomes. Any future claim must come from a run with real learners.
+- **Distribution.** No Apple Developer ID or notarization credentials are present, so
+  the DMG is ad-hoc signed and `spctl` cannot pass. Not a production-ready release.
+- **Observability.** Structured JSON logs, request ids, stable 4xx codes and an
+  authenticated `/api/v1/observability` snapshot are now implemented (ADR-0009).
+  Sentry and trace export are **not** integrated: there is no DSN or collector in this
+  deployment, and a stub would be a fake completion.
+
 ---
 
 ## What is in the box

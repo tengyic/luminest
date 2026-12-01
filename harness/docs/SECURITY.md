@@ -105,6 +105,12 @@ These are real boundaries of the claim, not footnotes:
   database. `GET` reports only `api_key_set`, never the key; operators who do not want a
   persisted key can configure entirely through environment variables
   (`backend/app/model_config.py:20-24`). On-disk permissions must be set by the operator.
+- Observability is local by default. `X-Request-Id`, structured JSONL access records and
+  the authenticated `/api/v1/observability` snapshot carry request metadata and error
+  codes, never learner answers or messages; secret-shaped text is redacted before it is
+  written (`backend/app/core/observability.py`, ADR-0009). `HARNESS_OTLP_LOGS_URL` is
+  opt-in and forwards **internal errors only**. There is no Sentry integration and no
+  externally collected metric in this tree; a stub would be a fake completion.
 - No threat model, adversarial review or external security assessment is part of this
   tree. Public hosting (TLS + PostgreSQL + invitations + remote voice) was **not**
   end-to-end accepted in the alpha verdict (`docs/ALPHA_VERDICT_2026-11-15.md`, §6).

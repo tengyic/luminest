@@ -17,12 +17,15 @@ already used (``{"detail": ...}`` from ``HTTPException``) with one field added, 
 that reads ``detail`` keeps working and a client that wants to branch has something to
 branch on.
 
-The two handlers
-----------------
-``ApplicationError``  rendered from its own fields. Nothing is logged: these are expected
-                      outcomes, and logging them would drown the real failures.
-``Exception``         rendered as a generic 500 with a fixed message and logged *with* the
-                      traceback server-side. The traceback must never be in the response.
+The three handlers
+------------------
+``ApplicationError``    rendered from its own fields. Nothing is logged: these are expected
+                        outcomes, and logging them would drown the real failures.
+``HTTPException``       the API's common 4xx path, rendered with the original ``detail``
+                        plus a code from ``app.core.observability.ERROR_CODES``. Additive.
+``Exception``           rendered as a generic 500 with a fixed message and logged *with*
+                        the traceback server-side. The traceback must never be in the
+                        response.
 
 ``install`` is called once, from ``create_app``.
 
@@ -85,8 +88,11 @@ from __future__ import annotations
 import logging
 
 from fastapi import FastAPI
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+
+from .observability import code_for_status
 
 log = logging.getLogger('luminfest.errors')
 
@@ -170,10 +176,25 @@ async def _application_error(request: Request, exc: ApplicationError) -> JSONRes
     return JSONResponse(exc.body(), status_code=exc.http_status)
 
 
+async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    """Add a stable code to FastAPI/Starlette's own 4xx responses.
+
+    ``detail`` is passed through untouched -- most of the API's ~240 routes raise a
+    plain ``HTTPException`` -- so this is additive for every existing client. A new
+    client can branch on ``code`` without parsing prose.
+    """
+    detail = exc.detail if isinstance(exc.detail, (str, dict, list)) else str(exc.detail)
+    return JSONResponse(
+        {'detail': detail, 'code': code_for_status(exc.status_code)},
+        status_code=exc.status_code,
+        headers=exc.headers,
+    )
+
+
 async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
     log.exception('unhandled %s on %s %s', type(exc).__name__, request.method, request.url.path)
     return JSONResponse(
-        {'detail': 'The request could not be completed.', 'code': 'internal_error'},
+        {'detail': 'The request could not be completed.', 'code': code_for_status(500)},
         status_code=500,
     )
 
@@ -186,4 +207,5 @@ def install(app: FastAPI) -> None:
     base ``Exception`` handler is listed last here for the reader.
     """
     app.add_exception_handler(ApplicationError, _application_error)
+    app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(Exception, _unexpected)

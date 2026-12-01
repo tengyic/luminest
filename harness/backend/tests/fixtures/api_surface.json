@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/api_surface.py --expect",
-  "route_count": 275,
+  "route_count": 276,
   "routes": [
     "DELETE /api/v1/admin/invites/{invite_id}",
     "DELETE /api/v1/auth/sessions/{session_id}",
@@ -109,6 +109,7 @@
     "GET /api/v1/mindmap/{concept_id}/html",
     "GET /api/v1/my-courses",
     "GET /api/v1/my-courses/{course_id}",
+    "GET /api/v1/observability",
     "GET /api/v1/perspectives",
     "GET /api/v1/perspectives/dimensions",
     "GET /api/v1/plan",
