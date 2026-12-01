@@ -22,9 +22,10 @@
 
 "settings.appearance.title" = "主题";
 "settings.appearance.system" = "跟随系统";
-"settings.appearance.light" = "浅色";
+"settings.appearance.paper" = "纯白";
+"settings.appearance.morandi" = "莫兰迪经典";
 "settings.appearance.dark" = "深色";
-"settings.appearance.detail" = "深色模式沿用同一套莫兰迪配色，只降低亮度而不做反相，因此对比度得以保持。";
+"settings.appearance.detail" = "纯白使用中性白色表面与克制的强调色；莫兰迪经典保留原有暖色调；深色是中性炭灰配色，而非暖色反相。";
 
 "settings.contrast.title" = "增强对比度";
 "settings.contrast.increase" = "增强对比度";
@@ -285,3 +286,26 @@
 "question.next" = "下一题";
 
 "question.retrySubmit" = "重试提交";
+
+/* MARK: - 工作区布局 */
+
+"settings.section.workspace" = "工作区布局";
+"shell.mode.classic" = "经典布局";
+"shell.mode.focus" = "对话优先（模式 B）";
+"shell.mode.classic.detail" = "左侧栏按媒介分栏：今日、学习工坊、知识图、复习、导师、项目与洞察。";
+"shell.mode.focus.detail" = "侧栏只保留仪表盘与对话；课本、卡片、白板、知识图与材料都在对话内预览。";
+
+/* MARK: - 对话优先工作区 */
+
+"focus.chat.title" = "在对话中学习";
+"focus.context.free" = "自由对话——无需选课，可直接提问";
+"focus.context.course" = "当前课程：";
+"focus.panel.title" = "本次会话内容";
+"focus.panel.show" = "展开内容面板";
+"focus.panel.hide" = "收起内容面板";
+"focus.panel.board.empty" = "选择概念后即可打开共享白板。";
+"focus.panel.lesson" = "课本";
+"focus.panel.practice" = "卡片";
+"focus.panel.board" = "白板";
+"focus.panel.map" = "知识图";
+"focus.panel.library" = "材料";

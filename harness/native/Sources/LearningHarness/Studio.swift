@@ -804,6 +804,10 @@ struct TutorMediaThumbnail: View {
 struct TutorPanel: View {
     @EnvironmentObject var store: AppStore
     var compact = false
+    /// The Focus workspace gives the conversation the whole column, so its transcript
+    /// grows with the window instead of keeping the classic page's fixed height.
+    /// Classic passes `nil` and keeps the exact 310/400 pt layout its E2E journeys saw.
+    var messageHeight: CGFloat? = nil
     @State private var draft = ""
     @State private var showTeacherProfile = false
     /// The chat panel is a teaching surface in its own right: it speaks and listens.
@@ -979,7 +983,7 @@ struct TutorPanel: View {
                                 .background(Palette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 13))
                         }
                     }
-                }.frame(height: compact ? 310 : 400)
+                }.frame(height: messageHeight ?? (compact ? 310 : 400))
                 TextEditor(text: $draft).font(.system(size: 12)).scrollContentBackground(.hidden).padding(7).frame(height: 76).background(Palette.background, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.line)).accessibilityIdentifier("teacher.message")
                 Button {
                     let text = draft

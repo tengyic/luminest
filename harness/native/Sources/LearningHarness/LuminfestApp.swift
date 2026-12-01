@@ -40,11 +40,14 @@ enum CapturePresentation {
     /// let one card disagree with another about how large the text is.
     @AppStorage("luminfest.appearance") private var appearanceRaw = AppearancePreference.system.rawValue
     @AppStorage("luminfest.textScale") private var textScaleRaw = TextScale.system.rawValue
+    @AppStorage(ShellMode.defaultsKey) private var shellModeRaw = ShellMode.classic.rawValue
 
     /// Unknown raw values — an older build's key, or a hand-edited defaults file — fall
-    /// back to following the system rather than to a blank window.
-    private var appearance: AppearancePreference { AppearancePreference(rawValue: appearanceRaw) ?? .system }
+    /// back to following the system rather than to a blank window. `"light"` from an
+    /// older build maps to the Morandi palette, not back to "match system".
+    private var appearance: AppearancePreference { AppearancePreference.resolve(appearanceRaw) }
     private var textScale: TextScale { TextScale(rawValue: textScaleRaw) ?? .system }
+    private var shellMode: ShellMode { ShellMode.resolve(shellModeRaw) }
 
     var body: some Scene {
         WindowGroup("Luminest") {
@@ -60,6 +63,10 @@ enum CapturePresentation {
                     RootView()
                 }
             }
+            // Paper and Morandi are both light appearances. Without this identity the
+            // color scheme would not change and cached views would keep the old tokens,
+            // making the new picker look like a button that does nothing.
+            .id("theme." + appearance.rawValue)
             .environmentObject(store)
             // Both are injected once here so the whole tree moves together on a language
             // change: the bundle lookup in `L10n` handles the words, this object handles
@@ -84,12 +91,26 @@ enum CapturePresentation {
             CommandGroup(replacing: .newItem) {}
             CommandMenu("Learning") {
                 ForEach(Array(Page.allCases.enumerated()), id: \.element) { index, page in
-                    Button(page.title) { store.navigate(page) }.keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+                    Button(page.title) {
+                        // A media page chosen from the menu is a request for that
+                        // medium, so bring back the layout that actually shows it.
+                        if shellMode == .focus,
+                           !WorkspaceLayout.destinations(for: .focus).contains(page) {
+                            shellModeRaw = ShellMode.classic.rawValue
+                        }
+                        store.navigate(page)
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                 }
                 Divider()
                 // Replayable on purpose: a walkthrough that runs once, at the moment the
                 // learner is least able to absorb it, helps exactly once.
                 Button(L10n.t("tour.replay")) { GuidedTour.postReplay() }
+                Divider()
+                Button(L10n.t(shellMode == .focus ? "shell.mode.classic" : "shell.mode.focus")) {
+                    shellModeRaw = shellMode == .focus ? ShellMode.classic.rawValue : ShellMode.focus.rawValue
+                }
+                .keyboardShortcut("m", modifiers: .command)
                 Divider()
                 Button("Check for updates") {
                     Task { await BetaUpdate.checkAndPresent() }
@@ -579,9 +600,40 @@ struct AppShell: View {
     /// Course authoring lives in the shell, not in a page, so the entry point is
     /// reachable from every destination and in both the expanded and compact layout.
     @State private var showCourseAuthoring = false
+    /// Layout is a preference of the person at the Mac, not a property of a page:
+    /// switching to Focus keeps the current store, course and conversation.
+    @AppStorage(ShellMode.defaultsKey) private var shellModeRaw = ShellMode.classic.rawValue
+    private var shellMode: ShellMode { ShellMode.resolve(shellModeRaw) }
     /// The current destination's hue, used for the page eyebrow, title and aura.
     var pageAccent: Accent { Palette.accent(at: Page.allCases.firstIndex(of: store.page) ?? 0) }
+
     var body: some View {
+        Group {
+            if shellMode == .focus {
+                FocusShell(showCourseAuthoring: $showCourseAuthoring)
+            } else {
+                classicShell
+            }
+        }
+        // Presented inline rather than as a separate `.sheet` window: a SwiftUI sheet is a
+        // distinct NSWindow that the accessibility server does not expose through
+        // `kAXWindowsAttribute` on this OS, so the AX-driven journey J6 could never locate
+        // `course.create.notes`. An inline overlay keeps every control in the main window's
+        // AX tree while looking and behaving like a modal for a human.
+        .overlay {
+            if showCourseAuthoring {
+                ZStack {
+                    Color.black.opacity(0.4).ignoresSafeArea()
+                    CourseAuthoringSheet(onDismiss: { showCourseAuthoring = false })
+                        .frame(width: 680)
+                }
+            }
+        }
+    }
+
+    /// The original page-per-medium arrangement (Mode A). Moved into its own property
+    /// so Mode B can swap the shell without duplicating the shared authoring overlay.
+    private var classicShell: some View {
         GeometryReader { geometry in
             let availableWidth = geometry.size.width
             HStack(spacing: 0) {
@@ -641,20 +693,6 @@ struct AppShell: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        // Presented inline rather than as a separate `.sheet` window: a SwiftUI sheet is a
-        // distinct NSWindow that the accessibility server does not expose through
-        // `kAXWindowsAttribute` on this OS, so the AX-driven journey J6 could never locate
-        // `course.create.notes`. An inline overlay keeps every control in the main window's
-        // AX tree while looking and behaving like a modal for a human.
-        .overlay {
-            if showCourseAuthoring {
-                ZStack {
-                    Color.black.opacity(0.4).ignoresSafeArea()
-                    CourseAuthoringSheet(onDismiss: { showCourseAuthoring = false })
-                        .frame(width: 680)
-                }
-            }
         }
     }
 
@@ -831,6 +869,18 @@ struct AppShell: View {
             .buttonStyle(.borderless)
             .accessibilityIdentifier("course.create")
             .help("Build a course from your own notes")
+
+            // Symmetric with the Focus header: the two layouts are a user choice,
+            // so neither one may be a one-way door.
+            Button {
+                shellModeRaw = ShellMode.focus.rawValue
+                store.navigate(.teacher)
+            } label: {
+                Image(systemName: "bubble.left.and.bubble.right")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("shell.mode.switch")
+            .help(L10n.t("shell.mode.focus"))
 
             Rectangle().fill(Palette.line).frame(width: 1, height: 24)
 

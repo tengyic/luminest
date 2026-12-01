@@ -126,6 +126,28 @@ harness/
   concurrency, owner-scoped sharing) plus the Swift `Board.swift` renderer. Image nodes
   roll up into the export licence; video/simulation export as link chips, never re-distributed.
 
+## Workspace layouts and themes
+
+The native shell has two arrangements over the **same** store and backend:
+
+- **Classic** — one left-rail destination per medium (today, studio, map, review, teacher,
+  projects, insights). This is the default, so an upgrade never rearranges an existing
+  learner's window.
+- **Chat Focus (Mode B)** — only the dashboard and the conversation remain in the rail.
+  The textbook, cards, shared board, knowledge map and materials are previewed in a
+  collapsible panel *inside* the chat, NotebookLM-style. Free conversation is a first-class
+  state: a question does not require an enrolled course, and a teacher can use the chat
+  without taking a lesson. Both shells read the same `AppStore`, so switching layouts
+  keeps the course, transcript and board that were already open.
+
+Switch with the header button, `⌘M`, or **Settings → Workspace layout**.
+
+The theme picker offers **Match System**, **Pure White**, **Morandi Classic** and **Dark**.
+Pure White is a neutral white surface with restrained accents; Dark is a rebuilt neutral
+charcoal scale, not an inversion of the warm palette. The old `"light"` preference value
+is read as Morandi Classic. Palette resolution is tested by
+`native/Tests/LearningHarnessTests/WorkspaceModeTests.swift`.
+
 ---
 
 ## Prerequisites

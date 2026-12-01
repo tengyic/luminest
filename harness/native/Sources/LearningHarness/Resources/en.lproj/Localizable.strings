@@ -20,9 +20,10 @@
 
 "settings.appearance.title" = "Theme";
 "settings.appearance.system" = "Match System";
-"settings.appearance.light" = "Light";
+"settings.appearance.paper" = "Pure White";
+"settings.appearance.morandi" = "Morandi Classic";
 "settings.appearance.dark" = "Dark";
-"settings.appearance.detail" = "Dark mode uses the same Morandi palette at a lower luminance, so contrast is preserved rather than inverted.";
+"settings.appearance.detail" = "Pure White uses neutral white surfaces with restrained accents. Morandi Classic keeps the original warm palette. Dark is a neutral charcoal scale, not an inverted warm theme.";
 
 "settings.contrast.title" = "Increase contrast";
 "settings.contrast.increase" = "Increase contrast";
@@ -287,3 +288,26 @@
 "question.next" = "Next question";
 
 "question.retrySubmit" = "Retry submission";
+
+/* MARK: - Workspace layout */
+
+"settings.section.workspace" = "Workspace layout";
+"shell.mode.classic" = "Classic";
+"shell.mode.focus" = "Chat Focus (Mode B)";
+"shell.mode.classic.detail" = "One destination per medium in the left rail: today, studio, map, review, teacher, projects and insights.";
+"shell.mode.focus.detail" = "Only the dashboard and the conversation stay in the sidebar. Textbook, cards, board, map and materials preview inside the chat.";
+
+/* MARK: - Focus workspace */
+
+"focus.chat.title" = "Learn in conversation";
+"focus.context.free" = "Free conversation — ask anything, no course required";
+"focus.context.course" = "In course:";
+"focus.panel.title" = "In this session";
+"focus.panel.show" = "Show the content panel";
+"focus.panel.hide" = "Hide the content panel";
+"focus.panel.board.empty" = "Choose a concept to open its shared board.";
+"focus.panel.lesson" = "Text";
+"focus.panel.practice" = "Cards";
+"focus.panel.board" = "Board";
+"focus.panel.map" = "Map";
+"focus.panel.library" = "Materials";

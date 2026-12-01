@@ -288,6 +288,7 @@ struct SettingsPage: View {
     /// the preference to drift out of sync.
     @AppStorage("luminfest.appearance") private var appearanceRaw = AppearancePreference.system.rawValue
     @AppStorage("luminfest.textScale") private var textScaleRaw = TextScale.system.rawValue
+    @AppStorage(ShellMode.defaultsKey) private var shellModeRaw = ShellMode.classic.rawValue
     /// Increase Contrast is a system preference, not an app preference. It is read from
     /// AppKit rather than mirrored into `@AppStorage` on purpose: a per-app copy would let
     /// the row claim a state that `Palette` is not actually drawing with.
@@ -356,8 +357,15 @@ struct SettingsPage: View {
     /// can only persist a plist scalar, and a corrupt or older value falls back to
     /// "follow the system" instead of an empty selection.
     private var appearanceBinding: Binding<AppearancePreference> {
-        Binding(get: { AppearancePreference(rawValue: appearanceRaw) ?? .system },
+        Binding(get: { AppearancePreference.resolve(appearanceRaw) },
                 set: { appearanceRaw = $0.rawValue })
+    }
+
+    /// The layout is stored as a raw string for the same reason as appearance: a
+    /// corrupt default must resolve to a known arrangement, never to an empty shell.
+    private var shellModeBinding: Binding<ShellMode> {
+        Binding(get: { ShellMode.resolve(shellModeRaw) },
+                set: { shellModeRaw = $0.rawValue })
     }
 
     private var textScaleBinding: Binding<TextScale> {
@@ -391,6 +399,29 @@ struct SettingsPage: View {
                 Text(L10n.t("language.subtitle"))
                     .font(Typography.caption)
                     .foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Layout is a preference of the person, not a property of a page. Both options
+    /// reach the same backend and the same surfaces; only the chrome is rearranged.
+    private var workspaceCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+                SectionHeading(title: L10n.t("settings.section.workspace"))
+                Picker(L10n.t("settings.section.workspace"), selection: shellModeBinding) {
+                    ForEach(ShellMode.allCases) { option in
+                        Text(L10n.t(option.labelKey)).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityIdentifier("settings.shellMode")
+                Text(L10n.t(shellModeBinding.wrappedValue.detailKey))
+                    .font(Typography.caption)
+                    .foregroundStyle(Palette.secondary)
+                    .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -501,6 +532,7 @@ struct SettingsPage: View {
             // so reading them after the account and server blocks would mean changing them
             // and scrolling back up to judge the result.
             languageCard
+            workspaceCard
             appearanceCard
             accessibilityCard
             // The model is a hard dependency, so its configuration sits above the

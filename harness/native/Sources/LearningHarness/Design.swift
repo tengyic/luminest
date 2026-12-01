@@ -22,11 +22,20 @@ enum Palette {
     // Morandi warm base tones (inspired by 2019.makemepulse.com & Apple/Google aesthetics)
     // 2026-10-11 brightness pass: base surfaces lifted, text anchors darkened, and every
     // soft fill raised one full step in chroma so cards read as colour, not fog.
-    static let background = adaptiveColor(0xFBFAF6, 0x101410, hcLight: 0xFDFCF8, hcDark: 0x000000)
-    static let surface = adaptiveColor(0xFFFFFF, 0x1A1F1A, hcLight: 0xFFFFFF, hcDark: 0x0B0E0B)
-    static let surfaceSubtle = adaptiveColor(0xF5F3EC, 0x232923)
-    static let ink = adaptiveColor(0x24312A, 0xF3F5EF, hcLight: 0x0E1712, hcDark: 0xFFFFFF)
-    static let secondary = adaptiveColor(0x5C6A60, 0xAFB9AF, hcLight: 0x36423A, hcDark: 0xE6EBE3)
+    static let background = adaptiveColor(0xFBFAF6, ThemeTokens.backgroundDark,
+                                          paper: ThemeTokens.backgroundPaper,
+                                          hcLight: 0xFDFCF8, hcDark: 0x0D0F12)
+    static let surface = adaptiveColor(0xFFFFFF, ThemeTokens.surfaceDark,
+                                       paper: ThemeTokens.surfacePaper,
+                                       hcLight: 0xFFFFFF, hcDark: 0x12151A)
+    static let surfaceSubtle = adaptiveColor(0xF5F3EC, ThemeTokens.surfaceSubtleDark,
+                                             paper: ThemeTokens.surfaceSubtlePaper)
+    static let ink = adaptiveColor(0x24312A, ThemeTokens.inkDark,
+                                   paper: ThemeTokens.inkPaper,
+                                   hcLight: 0x0E1712, hcDark: 0xFFFFFF)
+    static let secondary = adaptiveColor(0x5C6A60, ThemeTokens.secondaryDark,
+                                         paper: ThemeTokens.secondaryPaper,
+                                         hcLight: 0x36423A, hcDark: 0xE6EBE3)
     // Tertiary was 0x8D9A90, which measures 2.93:1 on white and 2.81:1 on the page
     // background — below the 4.5:1 that WCAG 2.2 AA requires for text, and this token is
     // used as text at 8-10 pt in 64 places (credits, notices, timestamps), never as
@@ -34,46 +43,51 @@ enum Palette {
     // The cost is honest: tertiary now sits only ~0.2 below secondary in luminance, so the
     // two "quiet" tiers read as one. Recovering three tiers means darkening secondary too,
     // which is a visual decision rather than an accessibility one.
-    static let tertiary = adaptiveColor(0x5F6C63, 0x8A948B, hcLight: 0x4A564E, hcDark: 0xB6BEB5)
+    static let tertiary = adaptiveColor(0x5F6C63, ThemeTokens.tertiaryDark,
+                                        paper: ThemeTokens.tertiaryPaper,
+                                        hcLight: 0x4A564E, hcDark: 0xB6BEB5)
 
     // Morandi earthy botanical palette
-    static let sage = adaptiveColor(0xC4E6C9, 0x2E3F32)
-    static let forest = adaptiveColor(0x3E7A55, 0x74C08D)
-    static let deepForest = adaptiveColor(0x2C5C3E, 0x9BD8AE)
-    static let softForest = adaptiveColor(0x58936B, 0x86C79A)
-    static let eucalyptus = adaptiveColor(0xA9D8B0, 0x35503B)
+    static let sage = adaptiveColor(0xC4E6C9, ThemeTokens.sageDark)
+    static let forest = adaptiveColor(0x3E7A55, ThemeTokens.forestDark)
+    static let deepForest = adaptiveColor(0x2C5C3E, ThemeTokens.deepForestDark)
+    static let softForest = adaptiveColor(0x58936B, ThemeTokens.softForestDark)
+    static let eucalyptus = adaptiveColor(0xA9D8B0, ThemeTokens.eucalyptusDark)
 
     // Morandi ethereal accents
-    static let lavender = adaptiveColor(0xD8CFF2, 0x322E44)
-    static let lavenderDeep = adaptiveColor(0x655CA8, 0xB2A8E6)
-    static let peach = adaptiveColor(0xFFDFC4, 0x44332A)
-    static let peachDeep = adaptiveColor(0xC46A3E, 0xE8966B)
-    static let terracotta = adaptiveColor(0xD96F4F, 0xE88567)
-    static let sky = adaptiveColor(0xBFDDF5, 0x24323C)
-    static let slate = adaptiveColor(0x3E6172, 0x8BB3C7)
-    static let oat = adaptiveColor(0xF6EFDD, 0x3A362B)
+    static let lavender = adaptiveColor(0xD8CFF2, ThemeTokens.lavenderDark)
+    static let lavenderDeep = adaptiveColor(0x655CA8, ThemeTokens.lavenderDeepDark)
+    static let peach = adaptiveColor(0xFFDFC4, ThemeTokens.peachDark)
+    static let peachDeep = adaptiveColor(0xC46A3E, ThemeTokens.peachDeepDark)
+    static let terracotta = adaptiveColor(0xD96F4F, ThemeTokens.terracottaDark)
+    static let sky = adaptiveColor(0xBFDDF5, ThemeTokens.skyDark)
+    static let slate = adaptiveColor(0x3E6172, ThemeTokens.slateDark)
+    static let oat = adaptiveColor(0xF6EFDD, ThemeTokens.oatDark)
 
     // Extended Morandi hues — dusty, low-chroma companions to the green core so the
     // interface is not monochrome. Each is a soft surface tint plus a deep ink tone.
     // Brightness pass: soft tints up ~1 chroma step, deeps kept dark enough for AA text.
-    static let mossSoft = adaptiveColor(0xD9E4B8, 0x333A24)
-    static let mossDeep = adaptiveColor(0x5A702E, 0xAFC178)
-    static let tealSoft = adaptiveColor(0xBCE3DC, 0x223B38)
-    static let tealDeep = adaptiveColor(0x2F6E68, 0x6FC3BA)
-    static let indigoSoft = adaptiveColor(0xCCD2F0, 0x2A2E45)
-    static let indigoDeep = adaptiveColor(0x47519C, 0x9AA3E0)
-    static let plumSoft = adaptiveColor(0xE0C7EA, 0x3A2B40)
-    static let plumDeep = adaptiveColor(0x7A3E8C, 0xC79AD6)
-    static let roseSoft = adaptiveColor(0xF5C9D4, 0x432A31)
-    static let roseDeep = adaptiveColor(0xA64E68, 0xE393AA)
-    static let ochreSoft = adaptiveColor(0xF7DFA8, 0x3D3524)
-    static let ochreDeep = adaptiveColor(0x8F6A1F, 0xD8B264)
-    static let claySoft = adaptiveColor(0xFBD0B4, 0x432F24)
-    static let clayDeep = adaptiveColor(0xB35C2E, 0xE09A6C)
+    static let mossSoft = adaptiveColor(0xD9E4B8, ThemeTokens.mossSoftDark)
+    static let mossDeep = adaptiveColor(0x5A702E, ThemeTokens.mossDeepDark)
+    static let tealSoft = adaptiveColor(0xBCE3DC, ThemeTokens.tealSoftDark)
+    static let tealDeep = adaptiveColor(0x2F6E68, ThemeTokens.tealDeepDark)
+    static let indigoSoft = adaptiveColor(0xCCD2F0, ThemeTokens.indigoSoftDark)
+    static let indigoDeep = adaptiveColor(0x47519C, ThemeTokens.indigoDeepDark)
+    static let plumSoft = adaptiveColor(0xE0C7EA, ThemeTokens.plumSoftDark)
+    static let plumDeep = adaptiveColor(0x7A3E8C, ThemeTokens.plumDeepDark)
+    static let roseSoft = adaptiveColor(0xF5C9D4, ThemeTokens.roseSoftDark)
+    static let roseDeep = adaptiveColor(0xA64E68, ThemeTokens.roseDeepDark)
+    static let ochreSoft = adaptiveColor(0xF7DFA8, ThemeTokens.ochreSoftDark)
+    static let ochreDeep = adaptiveColor(0x8F6A1F, ThemeTokens.ochreDeepDark)
+    static let claySoft = adaptiveColor(0xFBD0B4, ThemeTokens.claySoftDark)
+    static let clayDeep = adaptiveColor(0xB35C2E, ThemeTokens.clayDeepDark)
 
     // Structure & Dividers
-    static let line = adaptiveColor(0xDFE2D6, 0x39423A, hcLight: 0xB4BBA8, hcDark: 0x7A877C)
-    static let muted = adaptiveColor(0xECEDDF, 0x2B322C)
+    static let line = adaptiveColor(0xDFE2D6, ThemeTokens.lineDark,
+                                    paper: ThemeTokens.linePaper,
+                                    hcLight: 0xB4BBA8, hcDark: 0x7A877C)
+    static let muted = adaptiveColor(0xECEDDF, ThemeTokens.mutedDark,
+                                     paper: ThemeTokens.mutedPaper)
     static let borderHighlight = adaptiveBorderHighlight()
 
     // Semantic gradients
