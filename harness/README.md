@@ -8,6 +8,13 @@ simulation) is gated by a single fail-closed licence policy before it is shown.
 
 > **Verified state**
 >
+> - **2026-12-01 — production-gap closure at `0e5f7b1`**: backend suite
+>   **2579 passed / 0 failed / 2 skipped** (2581 collected, 12 m 51 s, `PYTHONPATH`
+>   and `NODE_OPTIONS` stripped); native **154/154**. The tenant guard now derives its
+>   surface from `NOT NULL user_id` metadata and covers ORM writes, `text()`, and DDL;
+>   `require_capability` is wired to the network image-fetch route; the transfer-question
+>   branch no longer raises `UnboundLocalError`; OpenAPI, recorded samples and the root
+>   `SKILL.md` doctor are machine-checked. Numbers below are bound to the same commit.
 > - **2026-11-19 — schema 13, provider funded**: end-to-end gate **47/47 checks, 0
 >   failed steps** on a real AP Psychology course. The two checks that failed on
 >   2026-11-17 now pass on genuine model work, not on a retry-until-green:
@@ -209,8 +216,8 @@ plus admin-only read-only material connectors; it never mounts `toolbox.REGISTRY
 | Gate | Result | Commit | Reproduce | Evidence |
 | --- | --- | --- | --- | --- |
 | Closed-Alpha end-to-end | **47/47 checks, 0 failed steps** (2026-11-19, provider funded). Was 45/47 on 2026-11-17 on the same code, both failures caused by provider **HTTP 402** | `4a83d86` | `python3 scripts/alpha_e2e_gate.py --base http://127.0.0.1:<port> --course ap_psychology` | `outputs/alpha_e2e_evidence.json` |
-| Backend full suite | **2482 passed / 0 failed / 2 skipped** (2484 collected, 32m33s, 2026-11-17) | `e424446` | `cd backend && env -u PYTHONPATH -u NODE_OPTIONS .venv/bin/python -m pytest -q --basetemp=.pytest-basetemp-XXXX -p no:cacheprovider` | summary embedded here; raw log stays local (see note below) |
-| Native unit tests | **140 passed / 0 failed** (3.9 s) | `e424446` | `cd native && env -u PYTHONPATH swift test --disable-sandbox` | — |
+| Backend full suite | **2579 passed / 0 failed / 2 skipped** (2581 collected, 12m51s, 2026-12-01) | `0e5f7b1` | `cd backend && env -u PYTHONPATH -u NODE_OPTIONS TMPDIR="<workspace>/outputs/qa/tmp" PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -rs -p no:cacheprovider --basetemp="<workspace>/outputs/qa/bt8"` | raw log at `outputs/qa/backend-full-2026-12-01-authoritative-2.log` (gitignored, see note below) |
+| Native unit tests | **154 passed / 0 failed** (3.7 s, 2026-12-01) | `0e5f7b1` | `cd native && env -u PYTHONPATH swift test --disable-sandbox` | — |
 | Frozen backend smoke | **11/11** | `4a83d86` | `python3 scripts/package.py --backend-only --allow-template-legal` | `outputs/closed-beta-2026-11-15/` |
 | Native journey gate | **10/10 journeys**, `appExitCode=0` | `60a70bd` | see *Native journey gate* above | `outputs/native-qa/journey-full-10/` |
 | Capability register | 47 implemented / 16 partial / 2 external | `e424446` | `python3 scripts/verify_feature_register.py --check` | `docs/feature_verification_register.json` |
