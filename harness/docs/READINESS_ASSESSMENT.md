@@ -1,5 +1,23 @@
 # Luminfest Learning Harness — 可用性判定（实测版）
 
+> **2026-12-01 增补（范围说明，勿与本文原始判定混读）**
+>
+> 本文主体是 2026-11-05 的历史实测记录。用户随后点名的四类缺口已在开发分支
+> `feature/a11y-i18n` 上落地并推送，**尚未合并到 `main`**，因此本文原段落仍准确描述
+> 当前 `main` 树，不能当作已完成项来读：
+>
+> | 原缺口 | 开发分支现状 | 证据 |
+> | --- | --- | --- |
+> | README 数字来自未合并分支；production 无模型启动承诺与代码不一致 | 权威数字绑定分支可达 commit；`config.py` 拒绝 `offline` 与无模型 production 启动，并有契约测试 | `README.md`（特性分支）、`backend/tests/test_evidence_binding.py`、`backend/tests/test_config_contract.py` |
+> | 租户守卫只覆盖 SELECT、新表默认放行 | 从 `NOT NULL user_id` metadata 推导受保护表，覆盖 ORM 写入、`text()` 与应用引擎 DDL | `backend/app/user_scope.py`、`backend/tests/test_user_scope.py` |
+> | `require_capability` 零路由接线（§3.1） | 已接到 `POST /api/v1/images/fetch`，`HARNESS_ALPHA_FREE=1` 的 closed-beta cohort 仍可通过 | `backend/app/routes_media.py`、`backend/tests/test_capabilities.py` |
+> | 只有 `/health` 与文本日志尾部，无 JSON 日志/OTel/集中错误码 | 每个响应带 `X-Request-Id`；4xx 带稳定 `code`；JSONL 访问日志；鉴权后的 `/api/v1/observability`；OTLP 错误日志导出为可选项。Sentry/链路追踪**未实现**（无 DSN/收集端，不造桩） | `backend/app/core/observability.py`、`backend/tests/test_observability.py`、ADR-0009 |
+>
+> 仍未闭合且不得伪造：Apple Developer ID/公证凭据缺失；教学有效性 A/B 无外部学习者；
+> `scripts/curriculum_depth.py --check` 实测 2,041 个生成概念无 worked example、
+> misconception 为 0、2,205 个图节点中 141 个无课程（ADR-0010）。这些是事实陈述，
+> 不是通过项。把开发分支合并到 `main` 属于独立决策，本文不预告该合并已完成。
+
 判定时间：2026-11-05 · 判定对象：本仓库源码 + 本机实跑的后端（`desktop_entry.py --port 8877`，`HARNESS_DATA_DIR=/tmp/lf-smoke`）
 
 **2026-11-05 追加（第二轮实测）**：用户要求把三个外部依赖真正接通。本机 `/Applications/VoiceStudio.app` 已启动（自带 uvicorn 监听 127.0.0.1:3900），`/voice/speak` 现在返回真 MP3；`web_search` 与视频发现改用**已安装的 headless Chromium**（Bing SERP + YouTube results page），不再依赖 `ddgs` 或 YouTube API key；`/media/video` 加了按需策展，实测为 `fractions` 与 `ratios` 各策展出 1 个经 oEmbed 验证、可 iframe 嵌入的真实视频。详见 `docs/LOCAL_SERVICES.md`。
