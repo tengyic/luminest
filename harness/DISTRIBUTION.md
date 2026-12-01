@@ -67,6 +67,28 @@ This explicitly records `legal_gate.ship_ready: false` and the placeholder count
 not waive public signing, notarization, or legal requirements. Do not pass such a build
 to `release_kit.py`, rename it as a public release, or strip its non-release markers.
 
+## Optional bundle hardening (`--harden`)
+
+`scripts/package.py --harden` adds a small, reversible hardening pass to the **staged**
+bundle, never to the repository sources:
+
+- strips local symbols from the copied native executable with `strip -x`;
+- minifies the staged `web/*.js` and `web/*.css` with the locally installed `bun`
+  (`--no-bundle --minify --target=browser`), verifies every minified script with
+  `node --check`, and refuses output that turns a classic browser script into an ES module;
+- records the tool, per-file sizes and SHA-256 values under `obfuscation` in
+  `distribution.json`, `package-result.json` and the build ledger.
+
+The frozen backend smoke test runs against the hardened bytes, so a broken minification
+fails the build rather than reaching a tester. The pass is deliberately honest about its
+limits: provenance, legal text, endpoint strings, router module names and Python module
+names in the PyInstaller archive are **not** removed. Those are needed for support and
+auditability; hiding them would be a lie, not obfuscation. This pass is not encryption,
+not IP protection, and never a place to put credentials.
+
+Requires `bun` and `node` on `PATH`. Without either, the hardened build fails closed;
+build without `--harden` for an unmodified artifact.
+
 ## 冷启动:首次启动比预热慢一个数量级
 
 打包产物第一次被运行时,几百 MB 的 dylib 一个字节都不在 page cache 里。实测同一份

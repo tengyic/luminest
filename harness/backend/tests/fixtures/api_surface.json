@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/api_surface.py --expect",
-  "route_count": 274,
+  "route_count": 275,
   "routes": [
     "DELETE /api/v1/admin/invites/{invite_id}",
     "DELETE /api/v1/auth/sessions/{session_id}",
@@ -158,6 +158,7 @@
     "GET /app",
     "GET /health",
     "GET /playground",
+    "GET /reset-password",
     "GET /web/{asset_path:path}",
     "PATCH /api/v1/admin/experiments/{key}",
     "PATCH /api/v1/boards/{board_id}",

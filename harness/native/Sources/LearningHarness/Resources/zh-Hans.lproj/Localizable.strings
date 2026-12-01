@@ -82,6 +82,10 @@
 
 "state.validation.title" = "服务端拒绝了这个请求";
 "state.validation.detail" = "这是校验失败，不是网络失败：应用与服务端对请求格式的理解不一致，服务端很可能是旧版本。请打开诊断信息查看它报告的版本。";
+"state.accountExists.title" = "该账号已存在";
+"state.accountExists.detail" = "请用这个邮箱登录；如果忘记密码，请重置密码。重复注册不会创建第二个账号。";
+"state.invalidCredentials.title" = "密码不匹配";
+"state.invalidCredentials.detail" = "请检查这个邮箱对应的密码；如果忘记，请重置密码。这不是登录状态过期。";
 
 /* MARK: - 操作 */
 
@@ -151,3 +155,133 @@
 
 "tour.settings.title" = "调成适合你的样子";
 "tour.settings.body" = "语言、主题和文字大小都在「设置」里。界面可以在 English 与简体中文之间切换，切换后立即生效，不需要重启。";
+
+/* MARK: - 测试问题报告覆盖的界面（2026-11-30） */
+
+"brand.name" = "Luminest";
+"shell.header.space" = "你的学习空间";
+"shell.header.connected" = "后端已连接";
+"shell.header.offline" = "后端离线";
+"shell.header.createCourse" = "创建课程";
+"shell.footer.note" = "为真正理解而设计，而不只是完成。";
+"shell.footer.brand" = "LUMINEST / 学习工作台";
+"sidebar.tagline" = "一处真正理解的地方";
+"sidebar.learn" = "学习";
+"sidebar.minutes" = "每天 %1$d 分钟专注学习。\n一次只理解一个想法。";
+"sidebar.change" = "更换课程或目标";
+
+"page.eyebrow.today" = "今日聚焦";
+"page.eyebrow.studio" = "理解 · 探索 · 应用";
+"page.eyebrow.map" = "把想法连起来";
+"page.eyebrow.review" = "让知识留下来";
+"page.eyebrow.teacher" = "一点引导";
+"page.eyebrow.projects" = "从知道到做到";
+"page.eyebrow.insights" = "看证据，不靠猜测";
+"page.eyebrow.settings" = "把 Luminest 调成你的样子";
+"page.subtitle.today" = "小步前进，理解更深，每天都有真实进步。";
+"page.subtitle.studio" = "一个安静的地方，用来阅读、实验并想清楚一个想法。";
+"page.subtitle.map" = "看你的理解如何一条连接一条地生长。";
+"page.subtitle.review" = "在恰当的时候，复习恰当的想法。";
+"page.subtitle.teacher" = "提出问题，得到有依据的解释。";
+"page.subtitle.projects" = "把学到的东西做成真正属于你的作品。";
+"page.subtitle.insights" = "如实呈现你真正做过的练习。";
+"page.subtitle.settings" = "你的目标、隐私与学习环境。";
+
+"today.nextStep" = "你的下一步";
+"today.adaptive" = "自适应";
+"today.plannerFallback" = "备用规划";
+"today.harnessToggle" = "用完整规划引擎安排下一步（9 个动作，理由可见）";
+"today.dailyIntention" = "今日意向";
+"today.trackingOn" = "前台活动只是专注的替代指标，不等于注意力。";
+"today.trackingOff" = "活动记录已关闭。只有在你愿意时，再到「设置」中开启。";
+"today.accuracy" = "练习正确率";
+"today.accuracy.detail" = "来自已提交的答案";
+"today.mastered" = "已掌握的想法";
+"today.mastered.detail" = "基于学习证据";
+"today.due" = "适合复习";
+"today.due.detail" = "已排期的复习";
+"today.streak" = "学习连续天数";
+"today.streak.detail" = "有真实练习的天数";
+"today.rhythm" = "你的学习节奏";
+"today.recent" = "最近活动";
+"today.empty.title" = "你的学习故事从这里开始";
+"today.empty.message" = "完成一次诊断或练习后，真实活动会出现在这里——不会编造进度。";
+"today.spaced" = "间隔练习";
+"today.keepClose" = "让想法留在脑中";
+"today.keepClose.detail" = "几次认真复习，会让昨天学到的成为明天的一部分。";
+"today.seeReview" = "查看每日复习";
+"today.honest" = "如实说明";
+"today.openLesson" = "打开课程";
+"today.startDiagnostic" = "开始诊断";
+"today.whyThis" = "为什么是这一题？";
+"today.learnMore" = "了解更多";
+
+"recommendation.diagnostic" = "我们先检查一个你还没有验证过的想法，再根据你真实的作答决定下一步。";
+"recommendation.practice" = "选择这个想法，是因为它承接了你已经展示过的内容，同时还需要一点新的证据。";
+"recommendation.refresh" = "这里可选的内容你都已经掌握，所以我们只快速回顾一下最可能需要巩固的想法。";
+"recommendation.revisit" = "在转到新内容前，我们先回顾一个熟悉但记忆可能变淡的想法。";
+"recommendation.skip_known" = "我们会跳过你已经证明会的想法，聚焦在还需要证据的地方。";
+"recommendation.crosscheck" = "这是对之前尚不确定的一点做一次新的交叉检查。";
+"recommendation.review" = "这一题只来自已安排复习的想法。";
+"receipt.lesson" = "这是与当前课程区块对应的一次小检查。";
+"receipt.tutor_check" = "导师为你选择的一次简短检查。";
+
+"question.title" = "片刻练习";
+"question.progress" = "已作答 %1$d / %2$d";
+"question.exam" = "考试中 · 导师帮助不可用";
+"question.details" = "查看技术说明";
+"question.reason.transfer" = "延迟迁移检查：这道题的题型从未出现在你的练习中，用来检验所学能否迁移，而不是检验记忆。";
+"question.promptZh" = "简体中文题干";
+"question.answer" = "你的答案";
+"question.answer.placeholder" = "输入数字或文字答案";
+"question.thinking" = "写出你的思路";
+"question.optional" = "可选";
+"question.submit" = "提交答案";
+"question.finish" = "结束本次练习";
+"question.empty" = "暂无可用题目";
+"question.retry" = "重新加载题目";
+
+"studio.empty.ready" = "学习工坊已就绪";
+"studio.empty.choose" = "选择一个想法开始";
+"studio.empty.detail" = "课程来自后端知识体系，并附有来源材料与经过验证的原生实验。";
+"studio.actions.lecture" = "45 分钟讲授";
+"studio.actions.read" = "朗读课程";
+"studio.actions.stop" = "停止朗读";
+"studio.actions.present" = "讲解模式";
+"studio.actions.deck" = "讲述卡片";
+"studio.actions.board" = "课程白板";
+"studio.actions.more" = "更多工具";
+"studio.actions.practice" = "动手练习";
+"studio.voice.local" = "由本地 VoiceStudio 语音后端朗读——与导师使用同一声音。";
+"studio.voice.system" = "由这台 Mac 的内置语音朗读。启动 VoiceStudio 后可使用导师的声音；未启动时会自动回退。";
+"studio.tutor.title" = "一点引导";
+"studio.tutor.ask" = "询问导师";
+"studio.tutor.draw" = "画给我看";
+"studio.tutor.steps" = "一步一步";
+"studio.tutor.quiz" = "考考我";
+"studio.tutor.simplify" = "讲简单点";
+"studio.tutor.chinese" = "用中文讲解";
+"studio.tutor.chinesePrompt" = "请用简体中文解释当前课程内容，保留关键术语并给出自然、准确的中文表述。";
+"studio.lesson.language" = "本课程的正文保留原语言。点击「用中文讲解」可获得有依据的简体中文解释。";
+"studio.learnMore" = "了解更多";
+
+"simulation.conceptMap.title" = "这个想法如何连接";
+"simulation.conceptMap.scope" = "这是根据本课程自身先修关系生成的静态图，不是物理或数学模型。";
+"simulation.unsupported" = "此模拟在当前版本中不可用。课程正文与白板仍可使用；不会执行任何生成代码。";
+"simulation.predict" = "先预测，再验证";
+"simulation.check" = "检查";
+"simulation.localNote" = "这是本地探索，不是计分测验。拖动滑块只改变图中数学关系。";
+
+"question.loading" = "正在准备下一题…";
+
+"question.empty.detail" = "后端这次没有返回可用题目。你可以结束本次练习，回到学习空间。";
+
+"question.finishShort" = "结束";
+
+"question.resume" = "继续计时";
+
+"question.pause" = "暂停";
+
+"question.next" = "下一题";
+
+"question.retrySubmit" = "重试提交";

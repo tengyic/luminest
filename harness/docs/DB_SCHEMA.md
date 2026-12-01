@@ -40,8 +40,9 @@ init_db applies the same additive change to SQLite through
   declarative-interaction tables, the learner concept graph tables, and the BKT registry
   tables. It states the tenancy rule in the file: every learner-owned table has
   `NOT NULL user_id ... ON DELETE CASCADE` **and** is added to
-  `backend/app/user_scope.USER_SCOPED_TABLES` in the same change. No existing row is
-  rewritten or dropped.
+  `backend/app/user_scope` guard in the same change. Since the guard derives its surface
+  from `NOT NULL user_id` columns, the shape itself is now the registration; no manual
+  list edit is required. No existing row is rewritten or dropped.
 
 ## 3. New v13 tables
 
@@ -58,10 +59,11 @@ in `backend/app/db.py`:
 | `bkt_model_registry` | `BktModel` (`:872`) | Registered BKT candidates with metrics, digest, `stage` (`candidate`/`shadow`/`active`/`rolled_back`), `previous_version`. Operator/global domain. |
 | `bkt_model_events` | `BktModelEvent` (`:895`) | Append-only promotion/rollback events with actor, reason and timestamp. |
 
-The first five are learner-owned and appear in `USER_SCOPED_TABLES` in
-`backend/app/user_scope.py:67-96`, so the ORM read guard enforces a `user_id`/PK predicate
-on every `SELECT` against them. `bkt_model_registry` / `bkt_model_events` are deliberately
-**not** in that list: they are operator/global model-control tables, not per-learner rows.
+The first five are learner-owned, so `backend/app/user_scope.py` derives them from their
+`NOT NULL user_id` columns and enforces a `user_id`/PK predicate on every `SELECT`, a
+non-null `user_id` on every `INSERT`, and a scoping predicate on `UPDATE`/`DELETE`.
+`bkt_model_registry` / `bkt_model_events` have no `user_id` column: they are
+operator/global model-control tables, not per-learner rows.
 
 ## 4. Native launcher guard
 

@@ -1014,9 +1014,9 @@ for _check in USER_CHECKS:
 
 
 def make_database(settings):
-    # The user-scope guard installs on the ORM Session class, so every session this
-    # process ever opens runs under the same multi-tenant read rule. See
-    # :mod:`app.user_scope` for what is guarded, what is allowed, and why.
+    # The user-scope guard installs on the ORM Session class and on this engine, so
+    # every session and every DDL statement this process issues runs under the same
+    # multi-tenant rule. See :mod:`app.user_scope` for what is guarded and why.
     from . import user_scope
     user_scope.install()
     sqlite = settings.database_url.startswith('sqlite:')
@@ -1041,4 +1041,5 @@ def make_database(settings):
             pool_recycle=1800, pool_timeout=30,
             connect_args={'options': '-c statement_timeout=15000 -c idle_in_transaction_session_timeout=30000'},
         )
+    user_scope.install_engine(engine)
     return engine, sessionmaker(engine, expire_on_commit=False)

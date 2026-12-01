@@ -82,6 +82,9 @@ class Segment:
     narration: str = ''
     speaker_notes: str = ''
     visual: dict[str, Any] | None = None
+    #: A curator's photograph kept *beside* an authoritative generated figure. The
+    #: figure slide can carry both: the drawing is the concept, the picture is context.
+    photo: dict[str, Any] | None = None
     citation: str = ''
     citation_url: str = ''
     formula: str = ''
@@ -104,6 +107,7 @@ class Segment:
         payload = {'index': self.index, 'layout': self.layout, 'title': self.title,
                    'bullets': self.bullets, 'narration': self.narration,
                    'speaker_notes': self.speaker_notes, 'visual': self.visual,
+                   'photo': self.photo,
                    'citation': self.citation, 'citation_url': self.citation_url,
                    'formula': self.formula, 'start': start,
                    'end': round(start + duration, 3), 'duration': duration}
@@ -460,7 +464,20 @@ def render_html(title: str, segments: Sequence[Segment], *, meta: Mapping[str, A
     for segment in segments:
         visual = ''
         if segment.visual and segment.visual.get('type') == 'generated_figure':
-            visual = f'<div class="figure">{segment.visual.get("svg") or ""}</div>'
+            # Even though the deterministic renderer produces this SVG, pass it through
+            # the same allowlist a model-authored figure must satisfy before it is spliced
+            # into a self-contained HTML document. A refused drawing is omitted, never a
+            # raw string from an untrusted source.
+            from .svg_sanitize import sanitize_svg
+            safe = sanitize_svg(segment.visual.get('svg') or '')
+            if safe:
+                visual = f'<div class="figure">{safe}</div>'
+        if segment.photo and segment.photo.get('url'):
+            # The drawing stays primary; the photograph is a caption below it, not a
+            # replacement. This is the picture the enrichment pipeline found.
+            visual += (f'<figure class="photo"><img src="{esc(segment.photo["url"])}" '
+                       f'alt="{esc(segment.photo.get("alt") or "")}"/>'
+                       f'<figcaption>{esc(segment.photo.get("credit") or "")}</figcaption></figure>')
         bullets = ''.join(f'<li>{esc(b)}</li>' for b in segment.bullets)
         formula = f'<div class="formula">{esc(segment.formula)}</div>' if segment.formula else ''
         chip = (f'<div class="chip">Source: {esc(segment.citation)}</div>'
@@ -591,10 +608,18 @@ def compose(ctx_tool, concept_id: str, options: Mapping[str, Any] | None = None)
             target = (next((s for s in segments if s.layout == 'figure'), None)
                       or next((s for s in segments if s.layout == 'idea'), segments[0]))
             payload = media_pipeline.asset_payload(asset)
-            # ``type`` plus the shared payload: the native deck renders ``photograph``, and
-            # ``deck.from_presentation`` reads ``sha256``/``attribution`` off the same dict to
-            # place a real image element in an editable deck.
-            target.visual = {'type': 'photograph', **payload}
+            # The figure slide's generated SVG is the authoritative drawing of the concept:
+            # it is derived from the same payload the maths renderer uses, so it cannot
+            # disagree with the narration. A curated photograph is an illustration, not a
+            # replacement for it. Overwriting ``visual`` used to destroy the SVG, which is
+            # why a figure slide exported as a photo (or, when the photo had no cleared
+            # bytes on the desktop build, an empty grey bar) and never as a graph.
+            # Keep the drawing where it is and attach the picture separately; the editable
+            # deck places both, and the HTML export renders both.
+            if target.visual and target.visual.get('type') == 'generated_figure':
+                target.photo = {'type': 'photograph', **payload}
+            else:
+                target.visual = {'type': 'photograph', **payload}
             if target.layout in {'figure', 'caption'}:
                 # That slide is now a picture, so its copy has to be about the picture. It
                 # used to keep the graph-neighbourhood bullets it was built with — a slide

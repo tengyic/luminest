@@ -31,24 +31,33 @@ from .security import sign_receipt
 __all__ = ['issue', 'public', 'public_fields']
 
 #: The question keys a client is given, and nothing else.
-public_fields = ('id', 'concept_id', 'concept_title', 'prompt', 'options', 'kind',
-                 'expected_seconds')
+public_fields = ('id', 'concept_id', 'concept_title', 'prompt', 'prompt_zh', 'options',
+                 'kind', 'expected_seconds')
 
 
 def public(question: Mapping[str, Any], receipt: Receipt, secret: str,
-           progress: Mapping[str, Any] | None = None, reason: str = '') -> dict[str, Any]:
-    """The question as the client sees it: this item, its receipt, and why it was chosen."""
+           progress: Mapping[str, Any] | None = None, reason: str = '',
+           learner_reason: str = '', reason_key: str = '') -> dict[str, Any]:
+    """The question as the client sees it: this item, its receipt, and why it was chosen.
+
+    ``selection_reason`` is the audit trail (algorithm names, calibration state).
+    ``learner_reason`` is the short, translated-on-the-client explanation; clients
+    must show that one by default and put the audit text behind a disclosure.
+    """
     return {**{key: question.get(key) for key in public_fields},
             'mode': receipt.mode,
             'issued_at': iso(receipt.issued_at),
             'receipt': sign_receipt(receipt, secret),
             'progress': dict(progress or {}),
-            'selection_reason': reason}
+            'selection_reason': reason,
+            'learner_reason': learner_reason or reason,
+            'reason_key': reason_key}
 
 
 def issue(db, user, question: Mapping[str, Any], *, mode: str, ttl: float,
           secret: str, assessment_id: str | None = None,
           progress: Mapping[str, Any] | None = None, reason: str = '',
+          learner_reason: str = '', reason_key: str = '',
           expires_by: float | None = None) -> dict[str, Any]:
     """Record one signed receipt for one question and return the client payload.
 
@@ -65,4 +74,5 @@ def issue(db, user, question: Mapping[str, Any], *, mode: str, ttl: float,
                       mode=str(mode), assessment_id=assessment_id,
                       issued_at=now, expires_at=expiry)
     db.add(receipt)
-    return {**public(question, receipt, secret, progress, reason), 'receipt_id': receipt.id}
+    return {**public(question, receipt, secret, progress, reason,
+                     learner_reason, reason_key), 'receipt_id': receipt.id}

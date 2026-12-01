@@ -19,13 +19,14 @@ from typing import Any
 
 from . import (attention, classroom, conduct, generate, guided_sim, leveling, loop, media,
                memory, modality, presentation, prompt, provider, psychometrics, render,
-               rewards, sandbox, socratic, speech, telemetry, toolbox, video, vla)
+               rewards, sandbox, socratic, speech, telemetry, tool_manifest, toolbox,
+               video, vla)
 from .toolbox import ToolContext, ToolResult
 
 __all__ = ['attention', 'classroom', 'conduct', 'generate', 'guided_sim', 'leveling', 'loop',
            'media', 'memory', 'modality', 'presentation', 'prompt', 'provider',
            'psychometrics', 'render', 'rewards', 'sandbox', 'socratic', 'speech',
-           'telemetry', 'toolbox', 'video', 'vla',
+           'telemetry', 'tool_manifest', 'toolbox', 'video', 'vla',
            'ToolContext', 'ToolResult', 'context_for', 'status', 'plan_for', 'run_move']
 
 
@@ -56,6 +57,8 @@ def status(settings=None) -> dict[str, Any]:
     return {'moves': list(loop.MOVES),
             'tools': toolbox.catalogue(),
             'tool_postures': toolbox.postures(),
+            'tool_manifest': tool_manifest.describe(),
+            'tool_manifest_audit': tool_manifest.audit(toolbox.REGISTRY),
             'artefacts': list(generate.KINDS),
             'memory_kinds': list(memory.KINDS),
             'memory_half_life_days': round(memory.half_life_days(), 1),

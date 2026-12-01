@@ -20,15 +20,21 @@ struct DeclarativeInteractiveView: View {
     /// (which has no artifact to record against) keeps working unchanged.
     let artifactID: String?
     let onEvidence: (([String: JSON]) -> Void)?
+    /// A picked choice is a learner answer, not just an input frame. When supplied,
+    /// each choice change also feeds the next tutor turn (`Answer: <value>`), so a quiz
+    /// the tutor drew continues as a conversation instead of dying in the widget.
+    let onAnswer: ((String) -> Void)?
 
     @State private var values: [String: JSON] = [:]
     @State private var touched: Set<String> = []
 
     init(spec: JSON, artifactID: String? = nil,
-         onEvidence: (([String: JSON]) -> Void)? = nil) {
+         onEvidence: (([String: JSON]) -> Void)? = nil,
+         onAnswer: ((String) -> Void)? = nil) {
         self.spec = spec
         self.artifactID = artifactID
         self.onEvidence = onEvidence
+        self.onAnswer = onAnswer
         var initial: [String: JSON] = [:]
         for component in spec["components"].array {
             let id = component["id"].string
@@ -131,7 +137,13 @@ struct DeclarativeInteractiveView: View {
                 ? (options.first ?? "") : component["initial"].string
             let binding = Binding<String>(
                 get: { values[id]?.string.isEmpty == false ? (values[id]?.string ?? fallback) : fallback },
-                set: { values[id] = .string($0); touched.insert(id) })
+                set: { picked in
+                    let changed = picked != (values[id]?.string.isEmpty == false ? values[id]?.string : fallback)
+                    values[id] = .string(picked)
+                    touched.insert(id)
+                    // Only a real change is an answer; the first render is not a response.
+                    if changed { onAnswer?(picked) }
+                })
             VStack(alignment: .leading, spacing: 5) {
                 Text(component.text("label")).font(.system(size: 12, weight: .medium))
                 Picker(component.text("label"), selection: binding) {

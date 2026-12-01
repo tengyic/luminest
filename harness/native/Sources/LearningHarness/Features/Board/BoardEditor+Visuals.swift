@@ -82,8 +82,75 @@ private struct VisualNodeFrame: View {
 
 // MARK: - Gallery
 
-/// Starter specs are deliberately real, runnable examples - the same eight cases the
-/// headless smoke test drives. A learner can place one without writing any JSON.
+/// Starter specs are deliberately real, runnable examples - the same cases the headless
+/// smoke test drives. A teacher can place one without writing any JSON.
+/// The native half of the model-authored visual path. The server owns the resolver,
+/// the sanitizer and the board validator; this type only builds the strict wire request
+/// and refuses to treat a non-DRAWN reply as a diagram. Keeping it pure makes the
+/// protocol testable without a model, a server or a view.
+struct WhiteboardDrawError: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+enum WhiteboardDrawWire {
+    struct Proposal {
+        var title: String
+        var spec: [String: Any]
+    }
+
+    static func requestID() -> String {
+        // 4 + 36 = exactly the backend's 40-character maximum; UUID uses only
+        // [A-Za-z0-9-], which matches the server's id pattern.
+        return "fig-\(UUID().uuidString)"
+    }
+
+    static func body(type: String, description: String,
+                     w: Double, h: Double, id: String) -> [String: Any] {
+        return [
+            "id": id,
+            "region": "scratch",
+            "content": [
+                "type": type,
+                "mode": "description",
+                "description": description,
+                "w": w,
+                "h": h,
+            ],
+        ]
+    }
+
+    static func proposal(from result: JSON) -> Result<Proposal, WhiteboardDrawError> {
+        let status = result["status"].string
+        guard status == "DRAWN" || status == "ALREADY_DRAWN" else {
+            let code = result["code"].string
+            let blocking = result["blocking"].array.map(\.string).filter { !$0.isEmpty }
+            let reason = ([code] + blocking).filter { !$0.isEmpty }.joined(separator: " — ")
+            let message = reason.isEmpty ? "The drawing agent did not return a diagram." : reason
+            return .failure(WhiteboardDrawError(message: message))
+        }
+        let payload = result["payload"]
+        guard let spec = dictionary(payload["spec"]) else {
+            return .failure(WhiteboardDrawError(message: "The drawing agent returned a diagram without a spec."))
+        }
+        let title = payload["title"].string
+        return .success(Proposal(title: title, spec: spec))
+    }
+
+    static func jsonText(_ value: [String: Any]) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: value,
+                                                     options: [.prettyPrinted]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func dictionary(_ json: JSON) -> [String: Any]? {
+        guard let data = try? JSONEncoder().encode(json),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let dictionary = object as? [String: Any] else { return nil }
+        return dictionary
+    }
+}
+
 enum VisualStarterSpec {
     static func text(for type: String) -> String {
         switch type {
@@ -105,6 +172,10 @@ enum VisualStarterSpec {
             // Doubly escaped on purpose: this is a JSON string literal that decodes to the
             // TeX `\frac{...}{...}`, not a Swift escape.
             return #"{"latex":"x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}","display":true}"#
+        case "svg":
+            // A real, runnable figure. The server rebuilds it from an allowlist before the
+            // board stores it, so this starter is safe to paste and edit.
+            return #"{"markup":"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 240'><rect x='20' y='40' width='160' height='60' fill='#3b82f6'/><rect x='200' y='40' width='160' height='60' fill='#e2e8f0'/><text x='20' y='140' font-size='22'>3 of 4 equal parts</text></svg>"}"#
         default:
             return "{}"
         }
@@ -116,10 +187,15 @@ struct VisualGalleryView: View {
     let onCreate: (String, String, [String: Any]) -> Void
     let onCancel: () -> Void
 
+    @EnvironmentObject var store: AppStore
+
     @State private var selectedType = "mafs"
     @State private var title = ""
     @State private var specText = VisualStarterSpec.text(for: "mafs")
     @State private var parseError = ""
+    @State private var description = ""
+    @State private var generating = false
+    @State private var generationError = ""
 
     private var entry: VisualCatalog.Entry? { catalog.types[selectedType] }
 
@@ -178,6 +254,31 @@ struct VisualGalleryView: View {
                     }
                     TextField("Title (optional)", text: $title)
                         .textFieldStyle(.roundedBorder)
+                    TextField("Describe the figure — e.g. a fraction bar split into four equal parts",
+                              text: $description, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(2...4)
+                    HStack(spacing: 8) {
+                        Button {
+                            Task { await generateFigure() }
+                        } label: {
+                            if generating {
+                                ProgressView().controlSize(.small)
+                                Text("Generating…").font(.system(size: 10))
+                            } else {
+                                Label("Generate figure", systemImage: "sparkles")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                        }
+                        .disabled(generating)
+                        .help("Ask the whiteboard drawing agent for a sanitized \(selectedType) spec")
+                        if !generationError.isEmpty {
+                            Text(generationError).font(.system(size: 9)).foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Text("Generated specs are proposals: review the JSON, then add it to the board.")
+                        .font(.system(size: 9)).foregroundStyle(Palette.tertiary)
                     Text("Spec (JSON)").font(.system(size: 10, weight: .semibold))
                     TextEditor(text: $specText)
                         .font(.system(size: 10, design: .monospaced))
@@ -200,6 +301,40 @@ struct VisualGalleryView: View {
         }
         .padding(16)
         .frame(minWidth: 620, minHeight: 380)
+    }
+
+    @MainActor
+    private func generateFigure() async {
+        guard let entry else {
+            generationError = "Choose a renderer first."
+            return
+        }
+        let prompt = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else {
+            generationError = "Describe what the figure should show."
+            return
+        }
+        generating = true
+        generationError = ""
+        defer { generating = false }
+        let body = WhiteboardDrawWire.body(type: selectedType, description: prompt,
+                                           w: Double(entry.size.width),
+                                           h: Double(entry.size.height),
+                                           id: WhiteboardDrawWire.requestID())
+        do {
+            let result = try await store.api.json("/whiteboard-agent/draw", method: "POST",
+                                                  body: body, longWait: true)
+            switch WhiteboardDrawWire.proposal(from: result) {
+            case .success(let proposal):
+                title = proposal.title
+                specText = WhiteboardDrawWire.jsonText(proposal.spec) ?? "{}"
+                parseError = ""
+            case .failure(let error):
+                generationError = error.message
+            }
+        } catch {
+            generationError = "Could not reach the drawing agent: \(error.localizedDescription)"
+        }
     }
 
     private func commit() {

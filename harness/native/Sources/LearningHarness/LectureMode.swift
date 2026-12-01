@@ -33,10 +33,15 @@ struct LectureSegment: Identifiable {
 struct LecturePlan {
     let title: String
     let segments: [LectureSegment]
+    let source: String
+    /// The provider's own reason when the storyboard is a canned fallback.
+    let modelReason: String
 
     init(_ json: JSON) {
         title = json["title"].string
         segments = json["segments"].array.map(LectureSegment.init)
+        source = json["source"].string
+        modelReason = json["model_reason"].string
     }
 
     var totalSeconds: Int { segments.reduce(0) { $0 + $1.duration } }
@@ -51,6 +56,8 @@ final class LectureStore: ObservableObject {
     /// the tutor. Empty when the segment carries no speech.
     @Published var speechClips: [String] = []
     @Published var speechState = ""
+    /// Why the server could not queue VoiceStudio clips, in words the learner can act on.
+    @Published var speechReason = ""
     @Published var index = 0
     @Published var boardID = ""
     @Published var boardVersion = 0
@@ -66,11 +73,18 @@ final class LectureStore: ObservableObject {
     }
 
     func start(conceptID: String) async {
-        busy = true
+        busy = true; error = ""
         defer { busy = false }
         do {
             let value = try await api.json(path(conceptID, "/start?minutes=45"),
-                                           method: "POST", body: [String: Any]())
+                                           method: "POST", body: [String: Any](),
+                                           // Compiling 15 narrated segments calls the model
+                                           // and took ~51 s on this machine. `timeout:` only
+                                           // bounds the gap between packets; the default
+                                           // session's 45 s *resource* cap was what aborted
+                                           // it ("请求超时"). longWait uses a session whose
+                                           // resource cap is 15 minutes.
+                                           timeout: 180, longWait: true)
             plan = LecturePlan(value["lecture"])
             boardID = value["board_id"].string
             boardVersion = value["board_version"].int
@@ -96,12 +110,19 @@ final class LectureStore: ObservableObject {
             }
             let value = try await api.json(path(conceptID, "/segment/\(wanted)"),
                                            method: "POST", body: [String: Any](),
-                                           query: query)
+                                           query: query, timeout: 120, longWait: true)
             segment = LectureSegment(value["segment"])
             media = value["media"]
             let speech = value["speech"]
-            speechClips = speech["clips"].array.map(\.string).filter { !$0.isEmpty }
+            // A clip is a *descriptor* object (url, digest, state), not a bare path.
+            // Reading `.string` on each element silently produced an empty queue, so
+            // every page fell through to the Mac's voice even when VoiceStudio worked.
+            speechClips = speech["clips"].array.compactMap { clip in
+                let url = clip["url"].string
+                return url.isEmpty ? nil : url
+            }
             speechState = speech["state"].string
+            speechReason = speech["reason"].string
             boardID = value["board_id"].string.isEmpty ? boardID : value["board_id"].string
             boardVersion = value["board_version"].int
             index = value["index"].int
@@ -157,6 +178,7 @@ final class LectureNarrator: NSObject, ObservableObject, AVAudioPlayerDelegate,
         self.load = load
         currentFallback = fallback
         usingSystemVoice = false
+        playedAnyClip = false
         speaking = true
         if clips.isEmpty {
             speakLocally(fallback)
@@ -182,11 +204,12 @@ final class LectureNarrator: NSObject, ObservableObject, AVAudioPlayerDelegate,
     private func arrived(_ data: Data?) {
         fetching = false
         guard let data, !data.isEmpty else {
-            // A clip that never arrives must not stop the lecture: fall back to reading
-            // the page on-device so the learner still hears the words.
+            // A missing clip is only a reason to fall back if no clip has played yet.
+            // After the first clip, switching to the Mac's voice changes the teacher
+            // mid-sentence; skip the bad clip and keep the rest of the same voice.
             pending = ""
-            queue = []
-            speakLocally(currentFallback)
+            fetching = false
+            if playedAnyClip { nextClip() } else { speakLocally(currentFallback) }
             return
         }
         if player == nil {
@@ -198,6 +221,10 @@ final class LectureNarrator: NSObject, ObservableObject, AVAudioPlayerDelegate,
 
     private var currentFallback = ""
     private var staged: Data?
+    /// Whether any VoiceStudio clip in this page actually played. Once one has, a later
+    /// clip may not silently switch the teacher to the Mac's system voice: that is the
+    /// "sometimes female, sometimes male within one reply" defect.
+    private var playedAnyClip = false
 
     private func play(_ data: Data) {
         guard let audio = try? AVAudioPlayer(data: data), audio.duration > 0 else {
@@ -208,6 +235,7 @@ final class LectureNarrator: NSObject, ObservableObject, AVAudioPlayerDelegate,
         audio.prepareToPlay()
         audio.play()
         player = audio
+        playedAnyClip = true
         // Fetch the next clip while this one plays, so the page continues without a gap
         // the length of a render.
         if !queue.isEmpty, !fetching {
@@ -265,8 +293,30 @@ final class LectureNarrator: NSObject, ObservableObject, AVAudioPlayerDelegate,
         let utterance = AVSpeechUtterance(string: String(text.prefix(1000)))
         utterance.rate = 0.48
         utterance.pitchMultiplier = 1.0
-        if chinese { utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN") }
+        // `voice = nil` lets the system infer a voice from each utterance. A reply that
+        // mixes English text, digits and the odd Chinese word then alternates between
+        // installed voices, which learners hear as the teacher changing gender. Pin one
+        // resolved voice for the language of the whole page instead.
+        utterance.voice = Self.stableVoice(chinese: chinese)
         synthesizer.speak(utterance)
+    }
+
+    /// One deterministic on-device voice per language. The ordered identifiers are
+    /// macOS defaults, but the language lookup keeps this working on a Mac whose voice
+    /// set differs; the fallback is still one voice chosen once, never per sentence.
+    private static func stableVoice(chinese: Bool) -> AVSpeechSynthesisVoice? {
+        if chinese {
+            return AVSpeechSynthesisVoice(language: "zh-CN")
+                ?? AVSpeechSynthesisVoice.speechVoices().first { $0.language.hasPrefix("zh") }
+        }
+        let preferred = ["com.apple.voice.compact.en-US.Samantha",
+                         "com.apple.voice.enhanced.en-US.Samantha",
+                         "com.apple.voice.premium.en-US.Zoe"]
+        for identifier in preferred {
+            if let voice = AVSpeechSynthesisVoice(identifier: identifier) { return voice }
+        }
+        return AVSpeechSynthesisVoice(language: "en-US")
+            ?? AVSpeechSynthesisVoice.speechVoices().first { $0.language.hasPrefix("en") }
     }
 
     func stop() {
@@ -295,6 +345,15 @@ final class LectureNarrator: NSObject, ObservableObject, AVAudioPlayerDelegate,
     }
 }
 
+/// The course board has three surfaces, all driven by the same lesson and voice: the
+/// drawn board, the generated PPT deck, and a browser for a live class resource. They
+/// used to be scattered across the Studio Stage (a second board), a deck button and a
+/// web tab — none of which the lecture could reach. One theater, one set of surfaces.
+enum LectureSurface: String, CaseIterable, Identifiable {
+    case board = "Board", slides = "Slides", browser = "Browser"
+    var id: String { rawValue }
+}
+
 struct LectureTheater: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -303,11 +362,21 @@ struct LectureTheater: View {
     @StateObject private var lecture: LectureStore
     @StateObject private var narrator = LectureNarrator()
     @StateObject private var board: BoardStore
+    /// The lecture pauses when the learner talks. One capture pipeline, shared with the
+    /// Stage: push-to-talk on macOS, with the same permission guard and on-device ASR.
+    @StateObject private var voice = VoiceIO()
 
     @State private var playing = true
     @State private var elapsed = 0
     @State private var started = false
     @State private var showTranscript = true
+    @State private var surface: LectureSurface = .board
+    @State private var showSlides = false
+    @State private var webURL = ""
+    @State private var question = ""
+    @State private var asked = ""
+    @State private var answer = ""
+    @State private var questionBusy = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     init(conceptID: String) {
@@ -325,17 +394,30 @@ struct LectureTheater: View {
             VStack(spacing: 0) {
                 header
                 Divider().overlay(Palette.line)
-                HStack(spacing: 0) {
-                    slidePane.frame(maxWidth: .infinity)
-                    Divider().overlay(Palette.line)
-                    boardPane.frame(width: 470)
+                // The theater used to demand 1150 pt while the window could be ~900 pt.
+                // SwiftUI wrapped the prose at the *demanded* width and then clipped it
+                // at the real edge, so each line lost its last few words ("accep", "r").
+                // Size the board from the width actually available and let the slide
+                // pane take the rest; text then wraps where the learner can read it.
+                GeometryReader { geo in
+                    HStack(spacing: 0) {
+                        slidePane.frame(minWidth: 0, maxWidth: .infinity)
+                        Divider().overlay(Palette.line)
+                        courseBoardPane.frame(width: max(300, min(470, geo.size.width * 0.42)))
+                    }
                 }
                 Divider().overlay(Palette.line)
                 footer
             }
         }
-        .frame(minWidth: 1_150, minHeight: 740)
+        .frame(minWidth: 760, minHeight: 640)
+        .sheet(isPresented: $showSlides) {
+            NarratedDeckView().environmentObject(store)
+        }
         .task {
+            voice.onFinal = { text in
+                Task { await self.ask(text) }
+            }
             guard !started else { return }
             started = true
             await begin()
@@ -350,11 +432,18 @@ struct LectureTheater: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 Eyebrow(text: "AUTO LECTURE · 45 MIN")
-                Text(lecture.plan?.title ?? "Compiling the lecture…")
+                Text(lecture.plan?.title ?? (lecture.error.isEmpty ? "Compiling the lecture…" : "Lecture unavailable"))
                     .font(.system(size: 20, weight: .semibold))
                     .lineLimit(1)
             }
             Spacer()
+            if let plan = lecture.plan, plan.source == "deterministic-fallback" {
+                Tag(text: "NO MODEL", color: Palette.peachDeep.opacity(0.16))
+                    .help(plan.modelReason.isEmpty
+                          ? "The configured model did not answer; this page is the authored fallback storyboard."
+                          : "The configured model did not answer: \(plan.modelReason). This page is the authored fallback storyboard.")
+                    .accessibilityIdentifier("lecture.source")
+            }
             if let segment = lecture.segment {
                 Tag(text: "PAGE \(segment.index) / \(lecture.plan?.segments.count ?? 0)",
                     color: Palette.accentTeal.soft)
@@ -362,6 +451,10 @@ struct LectureTheater: View {
             Text(timeText(currentSeconds) + " / " + timeText(lecture.plan?.totalSeconds ?? 2700))
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(Palette.secondary)
+            Picker("", selection: $surface) {
+                ForEach(LectureSurface.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).frame(width: 230)
+                .accessibilityIdentifier("lecture.surface")
             Button { narrator.stop(); dismiss() } label: {
                 Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
                     .padding(8).background(Palette.muted, in: Circle())
@@ -399,6 +492,18 @@ struct LectureTheater: View {
                 Button("Restart") { restart() }
                     .buttonStyle(LuminfestButtonStyle(primary: false, compact: true))
                 Spacer()
+                // Say which teacher the learner is actually hearing. A silent swap
+                // from VoiceStudio to the Mac's synthesiser is what made the lecture
+                // sound like a different, inferior voice with no explanation.
+                if !lecture.speechClips.isEmpty {
+                    Tag(text: "VOICESTUDIO", color: Palette.accentTeal.soft)
+                        .help("This page is spoken by the configured VoiceStudio engine.")
+                } else {
+                    Tag(text: "MAC VOICE", color: Palette.peachDeep.opacity(0.16))
+                        .help(lecture.speechReason.isEmpty
+                              ? "VoiceStudio sent no clips; this page is read on-device."
+                              : lecture.speechReason)
+                }
                 if isPause {
                     Text("Pause — say it back in your own words")
                         .font(.system(size: 12, weight: .medium))
@@ -435,6 +540,7 @@ struct LectureTheater: View {
                                     Circle().fill(Palette.forest).frame(width: 6, height: 6)
                                         .padding(.top, 7)
                                     Text(bullet).font(.system(size: 16))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
@@ -469,14 +575,97 @@ struct LectureTheater: View {
                                 Text(segment.narration)
                                     .font(.system(size: 13)).lineSpacing(5)
                                     .foregroundStyle(Palette.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
+                    // A compiled lecture is still a lesson: the learner must be able to
+                    // say something back. This was the missing half of "AUTO LECTURE" --
+                    // the pause told them to speak, but there was no microphone anywhere.
+                    Card(color: Palette.surfaceSubtle) {
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack {
+                                Eyebrow(text: "ASK THE LECTURER")
+                                Spacer()
+                                if questionBusy { ProgressView().controlSize(.small) }
+                            }
+                            HStack(spacing: 8) {
+                                Button {
+                                    narrator.stop()
+                                    playing = false
+                                    voice.toggle()
+                                } label: {
+                                    Image(systemName: voice.listening ? "mic.fill" : "mic")
+                                    Text(voice.listening ? "Stop" : "Speak")
+                                }
+                                .buttonStyle(LuminfestButtonStyle(primary: voice.listening, compact: true))
+                                .help("Ask out loud. The lecture pauses while you speak.")
+                                .accessibilityIdentifier("lecture.ask.mic")
+                                TextField("Or type a question…", text: $question)
+                                    .textFieldStyle(.roundedBorder)
+                                    .onSubmit { Task { await ask(question) } }
+                                    .accessibilityIdentifier("lecture.ask.text")
+                                Button("Send") { Task { await ask(question) } }
+                                    .buttonStyle(LuminfestButtonStyle(primary: false, compact: true))
+                                    .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                              || questionBusy)
+                                    .accessibilityIdentifier("lecture.ask.send")
+                            }
+                            if voice.listening && !voice.transcript.isEmpty {
+                                Text("You: \(voice.transcript)")
+                                    .font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                            } else if !voice.status.isEmpty {
+                                Text(voice.status)
+                                    .font(.system(size: 11)).foregroundStyle(Palette.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if !asked.isEmpty {
+                                Text("You: \(asked)")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Palette.forest)
+                            }
+                            if !answer.isEmpty {
+                                Text(answer)
+                                    .font(.system(size: 12)).lineSpacing(4)
+                                    .foregroundStyle(Palette.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if !playing {
+                                Button("Resume lecture") {
+                                    playing = true
+                                    if let current = lecture.segment { speakPage(current) }
+                                }
+                                .buttonStyle(LuminfestButtonStyle(primary: false, compact: true))
+                            }
+                        }
+                    }
+                } else if !lecture.error.isEmpty {
+                    // A refused compile is an answer, not a spinner. The old view drew
+                    // ProgressView() unconditionally here, so a 25 s client timeout on a
+                    // 42 s compile read as a lecture that would never start.
+                    VStack(alignment: .leading, spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 26)).foregroundStyle(Palette.peachDeep)
+                        Text("The lecture could not be compiled").font(.system(size: 18, weight: .semibold))
+                        Text(lecture.error)
+                            .font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 10) {
+                            Button("Try again") { Task { await begin() } }
+                                .buttonStyle(LuminfestButtonStyle(compact: true))
+                            Button("Back to lesson") { narrator.stop(); dismiss() }
+                                .buttonStyle(LuminfestButtonStyle(primary: false, compact: true))
+                        }
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, minHeight: 360, alignment: .leading)
                 } else {
                     VStack(spacing: 16) {
                         ProgressView()
-                        Text(lecture.error.isEmpty ? "Compiling a 45-minute lecture…" : lecture.error)
+                        Text("Compiling a 45-minute lecture…")
                             .font(.system(size: 13)).foregroundStyle(Palette.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 360)
@@ -486,21 +675,98 @@ struct LectureTheater: View {
         }
     }
 
-    private var boardPane: some View {
+    /// The one course board. Board is the drawn page; Slides is the real generated
+    /// PPT deck; Browser is a live class page. All three belong to the lecture, so the
+    /// teacher never has to leave the theater to present with a different medium.
+    private var courseBoardPane: some View {
         VStack(spacing: 0) {
             HStack {
-                Eyebrow(text: "WHITEBOARD · PAGE \(lecture.index + 1)")
+                Eyebrow(text: surface == .board
+                        ? "WHITEBOARD · PAGE \(lecture.index + 1)"
+                        : surface == .slides ? "GENERATED SLIDES" : "BROWSER")
                 Spacer()
-                if lecture.boardVersion > 0 {
+                if surface == .board && lecture.boardVersion > 0 {
                     Text("v\(lecture.boardVersion)").font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(Palette.tertiary)
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
-            BoardEditor(board: board, conceptID: conceptID)
-                .id(lecture.boardID)
+            switch surface {
+            case .board:
+                BoardEditor(board: board, conceptID: conceptID)
+                    .id(lecture.boardID)
+            case .slides:
+                lectureSlides
+            case .browser:
+                lectureBrowser
+            }
         }
         .background(Palette.surfaceSubtle)
+    }
+
+    /// The generated deck is a real artifact in the AppStore. If none has been built
+    /// yet, build it here; opening it presents the full playback view (`NarratedDeckView`)
+    /// rather than reimplementing slide rendering inside the theatre.
+    private var lectureSlides: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Spacer()
+            Image(systemName: "film.stack").font(.system(size: 28)).foregroundStyle(Palette.forest)
+            Text(store.deckData["slides"].array.isEmpty
+                 ? "No deck has been generated for this concept yet."
+                 : "\(store.deckData["slides"].array.count) slides ready.")
+                .font(.system(size: 13, weight: .medium))
+            Text("The deck is built from this lesson, with one narrator and editable PPTX slides. It opens as a presentation surface; the board stays on the page you left.")
+                .font(.system(size: 10)).foregroundStyle(Palette.secondary)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 8) {
+                Button { store.run { await store.buildDeck() } } label: {
+                    Label(store.deckBusy ? "Assembling…" : "Build deck", systemImage: "wand.and.stars")
+                }.buttonStyle(LuminfestButtonStyle(primary: false, compact: true)).disabled(store.deckBusy)
+                Button {
+                    // Present from the theater: it is already a sheet, so a second
+                    // sheet must be local rather than the Studio's `showDeck` binding.
+                    if store.deckData["slides"].array.isEmpty {
+                        store.run { await store.buildDeck(); showSlides = true }
+                    } else {
+                        showSlides = true
+                    }
+                } label: { Label("Present slides", systemImage: "play.rectangle") }
+                    .buttonStyle(LuminfestButtonStyle(primary: true, compact: true))
+            }
+            Spacer()
+        }.padding(20).frame(maxWidth: .infinity)
+    }
+
+    /// A browser inside the course board: a class resource can be opened without
+    /// leaving the lecture or losing the board page the teacher was drawing on.
+    private var lectureBrowser: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                TextField("https://…", text: $webURL)
+                    .textFieldStyle(.roundedBorder).font(.system(size: 11))
+                    .onSubmit { openBrowser() }
+                Button("Go") { openBrowser() }
+                    .buttonStyle(LuminfestButtonStyle(primary: false, compact: true))
+            }
+            if let url = URL(string: webURL), !webURL.isEmpty {
+                StageWebView(url: url).frame(minHeight: 320)
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                Spacer()
+                Image(systemName: "globe").font(.system(size: 28)).foregroundStyle(Palette.tertiary)
+                Text("Open a page for the class here. Speech and the board keep running while it is shown.")
+                    .font(.system(size: 10)).foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center)
+                Spacer()
+            }
+        }.padding(12)
+    }
+
+    private func openBrowser() {
+        let raw = webURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") { webURL = "https://" + raw }
     }
 
     // MARK: - playback
@@ -587,6 +853,26 @@ struct LectureTheater: View {
         narrator.speak(clips: lecture.speechClips, fallback: segment.narration) { path in
             try? await api.artifact(path)
         }
+    }
+
+    /// Send one spoken or typed question to the same tutor the Stage uses. The lecture
+    /// stops talking first: barge-in that only stops the Mac's synthesiser but leaves the
+    /// clip queue running would have the teacher talking over the learner's question.
+    private func ask(_ raw: String) async {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !questionBusy else { return }
+        asked = text
+        answer = ""
+        question = ""
+        questionBusy = true
+        narrator.stop()
+        playing = false
+        defer { questionBusy = false }
+        await store.sendMessage(text)
+        let last = store.messages.last(where: { $0["role"].string != "user" })
+        answer = last?.text("content",
+                            fallback: last?.text("message", fallback: "") ?? "") ?? ""
+        if !answer.isEmpty { voice.speakThroughVoiceStudio(answer) }
     }
 
     private func timeText(_ seconds: Int) -> String {

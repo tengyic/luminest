@@ -16,11 +16,11 @@ struct TodayView: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 15) {
                             HStack(spacing: 8) {
-                                Eyebrow(text: "YOUR NEXT SMALL STEP")
+                                Eyebrow(text: L10n.t("today.nextStep"))
                                 Tag(text: decision != nil && harnessPrimary ? "9-MOVES DECISION" : "ADAPTIVE",
                                     color: Palette.accentMoss.soft)
                                 if harnessPrimary && decision == nil {
-                                    Tag(text: "PLANNER FALLBACK", color: Palette.accentRose.soft)
+                                    Tag(text: L10n.t("today.plannerFallback"), color: Palette.accentRose.soft)
                                 }
                             }
                             if harnessPrimary, let decision {
@@ -51,7 +51,7 @@ struct TodayView: View {
                             if harnessPrimary {
                                 HarnessPlanCard()
                             }
-                            Toggle("Plan my next step with the full harness (9 moves, visible reasoning)",
+                            Toggle(L10n.t("today.harnessToggle"),
                                    isOn: $harnessPrimary)
                                 .toggleStyle(.switch).tint(Palette.accentTeal.deep)
                                 .font(.system(size: 11))
@@ -70,7 +70,7 @@ struct TodayView: View {
                 Card(color: Palette.accentSky.soft) {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack {
-                            Eyebrow(text: "DAILY INTENTION", tint: Palette.accentSky.deep.opacity(0.9))
+                            Eyebrow(text: L10n.t("today.dailyIntention"), tint: Palette.accentSky.deep.opacity(0.9))
                             Spacer()
                             Image(systemName: "sun.horizon")
                                 .foregroundStyle(Palette.accentSky.deep)
@@ -85,7 +85,7 @@ struct TodayView: View {
                         }
                         ProgressView(value: min(1, max(0, stats["active_minutes"].double / Double(max(1, store.user["daily_minutes"].int)))))
                             .tint(Palette.accentSky.deep)
-                        Text(store.user["telemetry_consent"].bool ? "Foreground activity is a focus proxy, not a measure of attention." : "Activity tracking is off. Turn it on only if you want to, in Settings.")
+                        Text(L10n.t(store.user["telemetry_consent"].bool ? "today.trackingOn" : "today.trackingOff"))
                             .font(.system(size: 11))
                             .foregroundStyle(Palette.secondary)
                             .lineSpacing(3)
@@ -94,10 +94,10 @@ struct TodayView: View {
                 .spotlight(cornerRadius: 22, tint: Palette.accentSky.deep, intensity: 0.15)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 15), count: 4), spacing: 15) {
-                MetricCard(title: "Practice accuracy", value: stats["attempts"].int == 0 ? "—" : percent(stats["accuracy"]), detail: "From submitted answers", icon: "scope", accent: Palette.accentTeal)
-                MetricCard(title: "Ideas mastered", value: stats["mastered"].isNull ? "—" : "\(stats["mastered"].int)", detail: "Based on learning evidence", icon: "checkmark.seal", accent: Palette.accentIndigo)
-                MetricCard(title: "Ready to revisit", value: stats["due"].isNull ? "—" : "\(stats["due"].int)", detail: "Your scheduled reviews", icon: "arrow.trianglehead.clockwise", accent: Palette.accentClay)
-                MetricCard(title: "Learning streak", value: stats["streak"].isNull ? "—" : "\(stats["streak"].int)", detail: "Days with real practice", icon: "flame", accent: Palette.accentOchre)
+                MetricCard(title: L10n.t("today.accuracy"), value: stats["attempts"].int == 0 ? "—" : percent(stats["accuracy"]), detail: L10n.t("today.accuracy.detail"), icon: "scope", accent: Palette.accentTeal)
+                MetricCard(title: L10n.t("today.mastered"), value: stats["mastered"].isNull ? "—" : "\(stats["mastered"].int)", detail: L10n.t("today.mastered.detail"), icon: "checkmark.seal", accent: Palette.accentIndigo)
+                MetricCard(title: L10n.t("today.due"), value: stats["due"].isNull ? "—" : "\(stats["due"].int)", detail: L10n.t("today.due.detail"), icon: "arrow.trianglehead.clockwise", accent: Palette.accentClay)
+                MetricCard(title: L10n.t("today.streak"), value: stats["streak"].isNull ? "—" : "\(stats["streak"].int)", detail: L10n.t("today.streak.detail"), icon: "flame", accent: Palette.accentOchre)
             }
             // The run of show for today's concept: which activity comes now, through which
             // artifact, for how long, and what the harness refused to schedule and why.
@@ -110,9 +110,9 @@ struct TodayView: View {
             HStack(alignment: .top, spacing: 20) {
                 Card {
                     VStack(alignment: .leading, spacing: 20) {
-                        SectionHeading(title: "Your learning rhythm", detail: "RECENT ACTIVITY")
+                        SectionHeading(title: L10n.t("today.rhythm"), detail: L10n.t("today.recent"))
                         if store.dashboard["recent"].array.isEmpty {
-                            EmptyState(icon: "book.pages", title: "Your story starts here", message: "Complete a diagnostic or a practice question. Real activity will appear here—never invented progress.")
+                            EmptyState(icon: "book.pages", title: L10n.t("today.empty.title"), message: L10n.t("today.empty.message"))
                         } else {
                             ForEach(Array(store.dashboard["recent"].array.prefix(5).enumerated()), id: \.offset) { _, item in
                                 HStack(spacing: 12) {
@@ -146,17 +146,17 @@ struct TodayView: View {
                             HStack {
                                 Image(systemName: "arrow.trianglehead.clockwise").font(.system(size: 22, weight: .light))
                                 Spacer()
-                                Tag(text: "SPACED PRACTICE", color: Palette.accentRose.soft)
+                                Tag(text: L10n.t("today.spaced"), color: Palette.accentRose.soft)
                             }
-                            Text("Keep the ideas close.")
+                            Text(L10n.t("today.keepClose"))
                                 .font(.system(size: 19, weight: .semibold, design: .rounded))
                                 .tracking(-0.4)
-                            Text("A few thoughtful reviews make yesterday’s learning part of tomorrow.")
+                            Text(L10n.t("today.keepClose.detail"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(Palette.secondary)
                                 .lineSpacing(3)
                             Button { store.navigate(.review) } label: {
-                                Label("See daily review", systemImage: "arrow.right")
+                                Label(L10n.t("today.seeReview"), systemImage: "arrow.right")
                             }
                             .buttonStyle(LuminfestButtonStyle(primary: false))
                             .accessibilityIdentifier("review.open")
@@ -166,7 +166,7 @@ struct TodayView: View {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "checkmark.shield").foregroundStyle(Palette.forest)
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("Honest by design").font(.system(size: 12, weight: .semibold))
+                                Text(L10n.t("today.honest")).font(.system(size: 12, weight: .semibold))
                                 Text(modelNote).font(.system(size: 10)).foregroundStyle(Palette.secondary).lineSpacing(3)
                             }
                         }
@@ -178,9 +178,9 @@ struct TodayView: View {
     }
     @ViewBuilder var heroActions: some View {
         if !recommendation["concept_id"].string.isEmpty {
-            Button { store.page = .studio; store.run { await store.selectConcept(recommendation["concept_id"].string) } } label: { Label("Open lesson", systemImage: "arrow.right") }.buttonStyle(LuminfestButtonStyle())
+            Button { store.page = .studio; store.run { await store.selectConcept(recommendation["concept_id"].string) } } label: { Label(L10n.t("today.openLesson"), systemImage: "arrow.right") }.buttonStyle(LuminfestButtonStyle())
         }
-        Button { store.run { await store.startQuestion(mode: "diagnostic") } } label: { Label("Start diagnostic", systemImage: "sparkle.magnifyingglass") }.buttonStyle(LuminfestButtonStyle(primary: recommendation["concept_id"].string.isEmpty)).accessibilityIdentifier("diagnostic.start")
+        Button { store.run { await store.startQuestion(mode: "diagnostic") } } label: { Label(L10n.t("today.startDiagnostic"), systemImage: "sparkle.magnifyingglass") }.buttonStyle(LuminfestButtonStyle(primary: recommendation["concept_id"].string.isEmpty)).accessibilityIdentifier("diagnostic.start")
     }
     var modelNote: String {
         let model = store.dashboard["model_status"]

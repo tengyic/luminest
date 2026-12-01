@@ -98,6 +98,10 @@ struct VoiceOption: Identifiable, Codable, Hashable {
     @Published var setupError: String?
     @Published var setupDismissed = false
     @Published var messages: [JSON] = []
+    /// The active language-model configuration, read from the same endpoint Settings uses.
+    /// The tutor header must not infer this from the last assistant message: a failed turn
+    /// has none, and an empty transcript is not evidence that no model is configured.
+    @Published var modelStatus: JSON = .null
     @Published var selectedConcept = ""
     @Published var question: JSON = .null
     @Published var attempt: JSON = .null
@@ -634,6 +638,7 @@ struct VoiceOption: Identifiable, Codable, Hashable {
         let version = epoch
         busy = true; error = nil; errorStatus = nil
         retryAction = { [weak self] in await self?.refresh() }
+        await load("/settings/model-config") { self.modelStatus = $0 }
         await load("/dashboard") { self.dashboard = $0; if !$0["user"].isNull { self.user = $0["user"] } }
         await load("/curriculum") { data in
             self.curriculum = data

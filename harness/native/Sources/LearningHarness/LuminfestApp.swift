@@ -197,7 +197,8 @@ private struct FailurePresentation: View {
     let message: String
     let status: Int?
     let connected: Bool
-    let retry: () -> Void
+    /// Optional so an unrecoverable refusal cannot show a Retry button that repeats it.
+    let retry: (() -> Void)?
     let dismiss: () -> Void
 
     var body: some View {
@@ -207,7 +208,9 @@ private struct FailurePresentation: View {
             } else {
                 // The banner has no dismiss of its own, so the close button is supplied
                 // here rather than leaving an offline notice with no way off screen.
-                OfflineBanner(retry: retry)
+                // A disconnected server always keeps retry: only a definite refusal
+                // suppresses it.
+                OfflineBanner(retry: retry ?? {})
                 Button(L10n.t("action.close"), action: dismiss)
                     .buttonStyle(.borderless)
                     .font(Typography.caption)
@@ -227,6 +230,14 @@ struct OnboardingView: View {
     @State private var showServer = false
     @State private var ageConfirmed = false
     @State private var acceptedTerms = false
+    /// Set when the submit button is pressed while a rule is unmet.
+    ///
+    /// The button used to be `.disabled(!valid)`, so pressing it did nothing at all: no
+    /// request, no error, no movement. A learner reads that as a broken app, not as a
+    /// validation rule — the hint was there, in 11 pt secondary grey, and it lost that
+    /// argument with the person who actually could not sign in. The control stays live now
+    /// and turns the unmet rule into the loudest thing on the panel.
+    @State private var showValidation = false
     /// Every rule the server would refuse, named in the learner's words.
     ///
     /// The submit button used to be disabled on a boolean this view never explained, so an
@@ -244,7 +255,10 @@ struct OnboardingView: View {
             out.append("The email needs an @ and a domain, like you@example.com.")
         }
         if password.count < 10 {
-            out.append("The password needs at least 10 characters.")
+            // The count is part of the sentence: "at least 10" with no feedback on how far
+            // short the entry is reads as an arbitrary wall, and a learner who has typed
+            // eight characters cannot tell whether the field is even receiving them.
+            out.append("The password needs at least 10 characters (\(password.count) so far).")
         }
         if registering && !ageConfirmed {
             out.append("Confirm that you are 13 or older.")
@@ -284,7 +298,7 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     HStack(spacing: 12) {
                         Image(systemName: "sun.max.fill").font(.system(size: 26))
-                        Text("luminfest").font(.system(size: 32, weight: .semibold, design: .rounded)).tracking(-1.2)
+                        Text(L10n.t("brand.name")).font(.system(size: 32, weight: .semibold, design: .rounded)).tracking(-1.2)
                     }.foregroundStyle(Palette.forest)
 
                     HStack(spacing: 8) {
@@ -315,7 +329,7 @@ struct OnboardingView: View {
 
                     Spacer(minLength: 10)
                     HStack {
-                        Text("LUMINFEST LEARNING HARNESS")
+                        Text(L10n.t("shell.footer.brand"))
                             .font(.system(size: 9, weight: .semibold))
                             .tracking(2.2)
                             .foregroundStyle(Palette.secondary)
@@ -393,20 +407,43 @@ struct OnboardingView: View {
                         FailurePresentation(message: error,
                                             status: store.errorStatus,
                                             connected: store.connected,
-                                            retry: { retryAuthentication() },
+                                            retry: registrationRetry(),
                                             dismiss: { store.error = nil; store.errorStatus = nil })
+                        if store.errorStatus == 409 && registering {
+                            Button("Sign in instead") {
+                                registering = false
+                                store.error = nil
+                                store.errorStatus = nil
+                                showValidation = false
+                            }
+                            .buttonStyle(LuminfestButtonStyle(primary: true, compact: true))
+                            .accessibilityIdentifier("auth.switchToSignIn")
+                        }
                     } else if let next = unmet.first {
                         // One requirement at a time, in the order the fields are laid out. A
                         // list of five at once reads as a wall of complaint before anything has
                         // been typed; the first unmet rule reads as the next thing to do.
-                        Label(next, systemImage: "info.circle")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Palette.secondary)
+                        // After a press it stops being a tip and becomes the answer to
+                        // "why did nothing happen?".
+                        Label(next, systemImage: showValidation ? "exclamationmark.circle.fill" : "info.circle")
+                            .font(.system(size: showValidation ? 12 : 11, weight: showValidation ? .semibold : .regular))
+                            .foregroundStyle(showValidation ? Palette.terracotta : Palette.secondary)
                             .labelStyle(.titleAndIcon)
+                            .padding(.horizontal, showValidation ? 10 : 0)
+                            .padding(.vertical, showValidation ? 8 : 0)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9)
+                                    .fill(Palette.terracotta.opacity(showValidation ? 0.12 : 0))
+                            )
                             .accessibilityIdentifier("auth.hint")
                     }
 
                     Button {
+                        // A press must always produce a visible consequence. If a rule is
+                        // unmet, say which one — do not swallow the click.
+                        guard valid else { showValidation = true; return }
+                        showValidation = false
                         store.run { await store.authenticate(register: registering, name: name, email: email, password: password, server: server, ageConfirmed: ageConfirmed, acceptedTerms: acceptedTerms) }
                     } label: {
                         HStack {
@@ -418,7 +455,7 @@ struct OnboardingView: View {
                         }
                     }
                     .buttonStyle(LuminfestButtonStyle())
-                    .disabled(!valid || store.authBusy)
+                    .disabled(store.authBusy)
                     .accessibilityIdentifier(registering ? "auth.register" : "auth.login")
 
                     HStack(alignment: .top, spacing: 10) {
@@ -452,6 +489,11 @@ struct OnboardingView: View {
         }
         .onAppear { server = store.endpoint }
         .onChange(of: store.authenticated) { _, authenticated in if authenticated { password = "" } }
+        // Once the form is complete, or the learner switches between sign-in and
+        // registration, drop the raised voice. A warning that outlives its cause teaches
+        // people to ignore warnings.
+        .onChange(of: valid) { _, ok in if ok { showValidation = false } }
+        .onChange(of: registering) { _, _ in showValidation = false }
     }
 
     func field<V: View>(_ label: String, @ViewBuilder content: @escaping () -> V) -> some View {
@@ -470,6 +512,15 @@ struct OnboardingView: View {
                                      password: password, server: server,
                                      ageConfirmed: ageConfirmed, acceptedTerms: acceptedTerms)
         }
+    }
+
+    /// A 409 on registration means the address already belongs to an account. Sending
+    /// the identical POST again cannot succeed, so the failure card must not offer a
+    /// retry button that promises otherwise. The explicit "Sign in instead" button
+    /// below it is the next move.
+    private func registrationRetry() -> (() -> Void)? {
+        if store.errorStatus == 409 && registering { return nil }
+        return { retryAuthentication() }
     }
 }
 
@@ -584,7 +635,7 @@ struct AppShell: View {
                         case .insights: InsightsView()
                         case .settings: SettingsPage()
                         }
-                        HStack { Text("Designed for understanding, not just completion."); Spacer(); Text("LUMINFEST / LEARNING HARNESS").tracking(1.2) }.font(.system(size: 9)).foregroundStyle(Palette.secondary.opacity(0.8)).padding(.top, 6)
+                        HStack { Text(L10n.t("shell.footer.note")); Spacer(); Text(L10n.t("shell.footer.brand")).tracking(1.2) }.font(.system(size: 10)).foregroundStyle(Palette.secondary).padding(.top, 6)
                     }.padding(.horizontal, 32).padding(.top, 27).padding(.bottom, 25)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -661,14 +712,14 @@ struct AppShell: View {
             Spacer(minLength: 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(hex: 0xF1F2EC))
+        .background(Palette.surfaceSubtle)
     }
 
     var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "sun.max.fill").font(.system(size: 24))
-                Text("luminfest").font(.system(size: 24, weight: .semibold, design: .rounded)).tracking(-1)
+                Text(L10n.t("brand.name")).font(.system(size: 24, weight: .semibold, design: .rounded)).tracking(-1)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .foregroundStyle(LinearGradient(colors: [Palette.deepForest, Palette.softForest], startPoint: .top, endPoint: .bottom))
@@ -677,13 +728,13 @@ struct AppShell: View {
             .padding(.top, 40)
             .padding(.bottom, 7)
 
-            Text("A SPACE TO UNDERSTAND")
-                .font(.system(size: 8, weight: .semibold))
-                .tracking(1.5)
+            Text(L10n.t("sidebar.tagline"))
+                .font(.system(size: 9, weight: .semibold))
+                .tracking(1.4)
                 .foregroundStyle(Palette.secondary)
                 .padding(.bottom, 35)
 
-            Eyebrow(text: "LEARN").padding(.leading, 12).padding(.bottom, 12)
+            Eyebrow(text: L10n.t("sidebar.learn")).padding(.leading, 12).padding(.bottom, 12)
 
             ForEach(Page.allCases.filter { $0 != .settings }) { page in
                 SidebarItemButton(page: page, isSelected: store.page == page) {
@@ -744,12 +795,12 @@ struct AppShell: View {
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 20)
-        .background(Color(hex: 0xF1F2EC))
+        .background(Palette.surfaceSubtle)
     }
 
     var header: some View {
         HStack(spacing: 18) {
-            Text("Your learning space").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.secondary)
+            Text(L10n.t("shell.header.space")).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.ink)
             Spacer()
             if !CapturePresentation.isEnabled {
                 HStack(spacing: 7) {
@@ -759,13 +810,13 @@ struct AppShell: View {
                             Circle().stroke(Palette.forest.opacity(0.35), lineWidth: 1).frame(width: 12, height: 12)
                         }
                     }
-                    Text(store.connected ? "Backend connected" : "Backend offline")
-                        .font(.system(size: 10, weight: .medium))
+                    Text(L10n.t(store.connected ? "shell.header.connected" : "shell.header.offline"))
+                        .font(.system(size: 11, weight: .medium))
                 }
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(Palette.ink)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 7)
-                .background(Color.white.opacity(0.8), in: Capsule())
+                .background(Palette.surface, in: Capsule())
                 .overlay(Capsule().stroke(Palette.line, lineWidth: 0.8))
             }
 
@@ -774,7 +825,7 @@ struct AppShell: View {
             }
 
             Button { showCourseAuthoring = true } label: {
-                Label("Create a course", systemImage: "square.and.pencil")
+                Label(L10n.t("shell.header.createCourse"), systemImage: "square.and.pencil")
                     .font(.system(size: 11, weight: .medium))
             }
             .buttonStyle(.borderless)
@@ -823,8 +874,8 @@ private struct SidebarItemButton: View {
                     .foregroundStyle(accent.deep.opacity(isSelected ? 1 : (isHovered ? 0.95 : 0.72)))
                     .frame(width: 20)
                 Text(page.title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? accent.deep : (isHovered ? Palette.ink : Palette.secondary))
+                    .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? accent.deep : Palette.ink)
                 Spacer()
                 if isSelected {
                     Circle().fill(accent.deep).frame(width: 5, height: 5)

@@ -35,4 +35,23 @@ final class OnboardingValidationTests: XCTestCase {
         XCTAssertFalse(valid("you@@example.com"), "two separators")
         XCTAssertFalse(valid("you @example.com"), "space inside the address")
     }
+
+    func testBadPasswordIsNotReportedAsExpiredSession() {
+        let cause = FailureCause(AppFailure(message: "Invalid email or password", status: 401))
+        XCTAssertEqual(cause.messageKey, "state.invalidCredentials.detail")
+        XCTAssertFalse(cause.surfacesServerSentence)
+    }
+
+    func testUnrelatedUnauthorizedStillMeansExpiredSession() {
+        let cause = FailureCause(AppFailure(message: "Token revoked", status: 401))
+        XCTAssertEqual(cause.messageKey, "error.unauthorized")
+    }
+
+    func testDuplicateAccountIsNotReportedAsGenericServerFailure() {
+        let cause = FailureCause(AppFailure(
+            message: "An account already exists for this email address. Choose Sign in.",
+            status: 409))
+        XCTAssertEqual(cause.messageKey, "state.accountExists.detail")
+        XCTAssertFalse(cause.surfacesServerSentence)
+    }
 }

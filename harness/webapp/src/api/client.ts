@@ -101,14 +101,32 @@ export async function apiFetch<T>(
     } catch {
       /* non-JSON error body */
     }
-    const raw = detail && typeof detail === 'object' ? (detail as any).detail : null;
-    const message =
-      typeof raw === 'string'
-        ? raw
-        : detail && typeof detail === 'object' && (detail as any).message
-          ? (detail as any).message
-          : res.statusText;
-    throw new ApiError(res.status, message || `Request failed (${res.status})`, detail);
+    // FastAPI puts structured refusals under `detail`: {detail: {reason, code,
+    // minimum, ...}}. Show the reason the server actually gave; a bare
+    // "Request failed (422)" hides valid refusals and makes a correct guard look
+    // like a broken client. Pydantic 422 validation is a list of {loc,msg}.
+    const body = detail && typeof detail === 'object' ? (detail as any) : null;
+    const raw = body?.detail;
+    let message = '';
+    if (typeof raw === 'string') {
+      message = raw;
+    } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const refusal = raw as { reason?: unknown; detail?: unknown; code?: unknown };
+      const reason = typeof refusal.reason === 'string' ? refusal.reason : '';
+      const extra = typeof refusal.detail === 'string' ? refusal.detail : '';
+      message = [reason, extra].filter(Boolean).join(' — ');
+    } else if (Array.isArray(raw)) {
+      message = raw
+        .map((item: any) => {
+          const where = Array.isArray(item?.loc) ? item.loc.join('.') : '';
+          return [where, item?.msg].filter(Boolean).join(': ');
+        })
+        .filter(Boolean)
+        .join('; ');
+    } else if (typeof body?.message === 'string') {
+      message = body.message;
+    }
+    throw new ApiError(res.status, message || res.statusText || `Request failed (${res.status})`, detail);
   }
   return (await res.json()) as T;
 }

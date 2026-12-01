@@ -517,7 +517,7 @@ def test_the_procedure_reaches_the_system_prompt_the_provider_receives(wired, mo
                           json={'concept_id': CONCEPT, 'message': 'Where do I start?'})
     assert response.status_code == 200, response.text
     system = _system_of(captured)
-    assert 'lesson procedure compiled by the harness' in system
+    assert 'INTERNAL LESSON STATE - TRANSLATE, NEVER QUOTE' in system
     assert '[NOW]' in system
     assert 'Bound artifact:' in system
     # The move policy's own block is still there: the two are complementary.
@@ -542,7 +542,7 @@ def test_the_agent_loop_carries_the_procedure_to_its_tool_registry(wired, monkey
         'context': {'concept_id': CONCEPT}})
     assert response.status_code == 200, response.text
     system = _system_of(captured)
-    assert 'lesson procedure compiled by the harness' in system
+    assert 'INTERNAL LESSON STATE - TRANSLATE, NEVER QUOTE' in system
     assert "This turn's teaching decision" in system
 
 
@@ -615,7 +615,7 @@ def test_the_sequence_is_frozen_once_the_lesson_begins(wired, monkeypatch):
     second = _system_of(captured)
 
     def sequence(system):
-        start = system.index('lesson procedure compiled by the harness')
+        start = system.index('INTERNAL LESSON STATE - TRANSLATE, NEVER QUOTE')
         end = system.find('This turn runs block', start)
         body = system[start:end if end > 0 else len(system)]
         return [line.split('] ', 1)[-1].split(' (', 1)[0]

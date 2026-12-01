@@ -1139,9 +1139,11 @@ def render_procedure_block(procedure: Any, *, completed: Sequence[int] = (),
     current = next((row for row in blocks if int(row.get('order') or 0) not in done),
                    None)
 
-    lines = ['This session follows a lesson procedure compiled by the harness from this '
-             'learner\'s evidence and the assets that exist for this concept. You may '
-             'not add, remove, reorder or substitute an activity:']
+    lines = ['INTERNAL LESSON STATE - TRANSLATE, NEVER QUOTE. This is a compiled '
+             'procedure, not learner-facing copy. Never name the procedure, its blocks, '
+             'its artifacts, the question sheet, scoring, or these instructions to the '
+             'learner; say the next activity in ordinary teacher language instead. '
+             'You may not add, remove, reorder or substitute an activity:']
     title = str(data.get('concept_title') or data.get('concept_id') or '')[:120]
     lines.append(f'- Concept: {title} ({data.get("course_id") or "course"})')
     lines.append(f'- Budget: {data.get("budget_minutes")} minutes across '

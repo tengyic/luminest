@@ -52,7 +52,7 @@ VISUAL_ASSET_DIR = "Visuals"
 VISUAL_TIKZ_MIN_FONTS = 140
 #: Bound to ``app.harness.visual_specs.VISUAL_TYPES`` by
 #: ``tests/test_visual_assets_gate.py`` so the catalog and the packaging gate cannot drift.
-VISUAL_RENDERER_TYPES = 8
+VISUAL_RENDERER_TYPES = 9
 NATIVE = HARNESS / "native"
 PRIVACY_MANIFEST = NATIVE / "Resources" / "PrivacyInfo.xcprivacy"
 ENTITLEMENTS_SANDBOX = NATIVE / "LuminfestLearningHarness.entitlements"
@@ -78,6 +78,12 @@ LEGAL_DATA_DIR = "legal"
 #: destination is the bare name because the frozen resolver reads ``sys._MEIPASS``, which
 #: is ``_internal`` - the same mechanism the legal documents use, for the same reason.
 WEB_DATA_DIR = "web"
+#: Optional, opt-in bundle hardening. These are the shipped browser assets whose source is
+#: readable without any tooling at all; minifying them at *staging* time removes that free
+#: readability without touching the repository's readable sources. JavaScript is verified
+#: with ``node --check`` afterwards, and a minifier that turns a classic script into an ES
+#: module is rejected rather than shipped with a broken browser page.
+HARDENABLE_WEB_SUFFIXES = (".js", ".css")
 HEAVY_MODULES = ("numpy", "pandas", "sklearn", "scipy", "torch", "tensorflow", "matplotlib",
                  "IPython", "jupyter", "pytest", "tkinter", "PIL", "model.train", "model.test_model",
                  "sitecustomize", "usercustomize")
@@ -897,6 +903,115 @@ def strip_runtime_sources(python):
     print("model runtime sources replaced with bytecode (4 files)")
 
 
+def _minify_with_bun(source, destination):
+    """Minify one file without bundling it.
+
+    ``--no-bundle`` matters: a bundled ``cards.js`` comes back as an ES module with an
+    ``export default`` statement, while the browser loads it as a classic script. Syntax
+    checking alone would not catch that, because Node accepts both. The caller keeps the
+    original file if the minified output is not shorter.
+    """
+    bun = shutil.which("bun")
+    if not bun:
+        raise RuntimeError("Bundle hardening needs bun on PATH for web minification")
+    version = subprocess.check_output([bun, "--version"], text=True).strip()
+    run([bun, "build", str(source), "--no-bundle", "--minify", "--target=browser",
+         "--outfile", str(destination)], cwd=ROOT, capture_output=True)
+    return f"bun {version} --minify --no-bundle --target=browser"
+
+
+def _verify_minified_js(path):
+    node = shutil.which("node")
+    if not node:
+        raise RuntimeError("Bundle hardening needs node on PATH to verify minified JavaScript")
+    run([node, "--check", str(path)], capture_output=True)
+
+
+def _exports_module_statement(data):
+    return bool(re.search(rb"(?m)^\s*export\s", data))
+
+
+def harden_web_assets(web_dir, minifier=None, verifier=None):
+    """Minify the *staged* web assets and record exactly what changed.
+
+    The helper is deliberately injectable: the packaging gate in CI may have no bun/node,
+    and a unit test can still pin the safety rules (shorter output only, classic scripts
+    stay classic, non-web files untouched) with a fake minifier. Production passes the
+    bun-backed callable, so a missing tool is a hard build error rather than a silent
+    no-op that leaves an "obfuscated" label on an unobfuscated bundle.
+    """
+    minifier = minifier or _minify_with_bun
+    verifier = verifier or _verify_minified_js
+    web_dir = Path(web_dir)
+    record = {"applied": False, "tool": None, "files": []}
+    candidates = sorted(path for path in web_dir.rglob("*")
+                        if path.is_file() and path.suffix in HARDENABLE_WEB_SUFFIXES)
+    if not candidates:
+        record["reason"] = "no hardenable web assets found"
+        return record
+    with tempfile.TemporaryDirectory(prefix="harden-web-", dir=WORK) as temporary:
+        for index, source in enumerate(candidates):
+            destination = Path(temporary) / f"{index}{source.suffix}"
+            version = minifier(source, destination)
+            if version:
+                record["tool"] = version
+            if source.suffix == ".js":
+                verifier(destination)
+            before = source.read_bytes()
+            after = destination.read_bytes()
+            if _exports_module_statement(after) and not _exports_module_statement(before):
+                raise RuntimeError(
+                    f"Minifier changed a classic script into a module: {source.name}")
+            if len(after) >= len(before):
+                continue
+            source.write_bytes(after)
+            record["files"].append({
+                "path": str(source.relative_to(web_dir)),
+                "before_bytes": len(before), "after_bytes": len(after),
+                "sha256": hashlib.sha256(after).hexdigest()})
+    record["applied"] = bool(record["files"])
+    if not record["applied"]:
+        record["reason"] = "minification did not shorten any asset"
+    return record
+
+
+def strip_local_symbols(path):
+    """Strip local symbols from the staged native executable before signing it."""
+    path = Path(path)
+    before_hash = file_sha256(path)
+    before_size = path.stat().st_size
+    run(["/usr/bin/strip", "-x", str(path)])
+    return {"applied": True, "tool": "strip -x", "before_bytes": before_size,
+            "after_bytes": path.stat().st_size, "before_sha256": before_hash,
+            "after_sha256": file_sha256(path)}
+
+
+def harden_staged_bundle(staged, enabled):
+    """The opt-in, reversible hardening pass. It records itself in distribution.json.
+
+    Deliberately absent: provenance, legal text, endpoint strings and router module names.
+    Removing those would break support and auditability while doing nothing to protect the
+    product; a record that hides them would be a lie, not obfuscation.
+    """
+    record = {"applied": bool(enabled),
+              "note": ("Raises the cost of casual inspection only. Not encryption, not IP "
+                       "protection, and never used to hide credentials."),
+              "native": {"applied": False}, "web": {"applied": False}}
+    if not enabled:
+        record["reason"] = "hardening not requested (--harden)"
+        return record
+    executable = staged / "Contents" / "MacOS" / "LearningHarness"
+    web_dir = (staged / "Contents" / "Resources" / "backend" / "LuminfestBackend"
+               / "_internal" / WEB_DATA_DIR)
+    if not executable.is_file() or not web_dir.is_dir():
+        raise RuntimeError("Hardening needs a fully staged app before it can run")
+    record["native"] = strip_local_symbols(executable)
+    record["web"] = harden_web_assets(web_dir)
+    print(f"bundle hardening: native locals stripped; "
+          f"{len(record['web']['files'])} web asset(s) minified", flush=True)
+    return record
+
+
 def clean_runtime_environment(data_dir, port):
     env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(Path.home()),
            "LANG": "en_US.UTF-8", "TMPDIR": tempfile.gettempdir(),
@@ -1197,7 +1312,8 @@ def resource_bundle(executable, package_dir=None):
     return path
 
 
-def assemble_app(executable, version, sign_identity=None, sandbox=False, notarize=False, legal=None):
+def assemble_app(executable, version, sign_identity=None, sandbox=False, notarize=False,
+                 legal=None, harden=False):
     if not PRIVACY_MANIFEST.is_file():
         raise RuntimeError(f"Privacy manifest is missing: {PRIVACY_MANIFEST}")
     entitlements = ENTITLEMENTS_SANDBOX if sandbox else ENTITLEMENTS_DIRECT
@@ -1246,6 +1362,11 @@ def assemble_app(executable, version, sign_identity=None, sandbox=False, notariz
         # reports RENDERER_ASSETS_NOT_INSTALLED once a learner inserts a diagram.
         visual_assets = verify_visual_assets(staged_bundle)
         run(["/usr/bin/ditto", BACKEND, resources / "backend" / "LuminfestBackend"])
+        # Hardening touches the staged copies only, before provenance is written and before
+        # the frozen backend is smoke-tested. The smoke test therefore exercises the bytes
+        # a recipient receives, and distribution.json can state exactly which transforms
+        # were applied to those bytes.
+        hardening = harden_staged_bundle(staged, harden)
         # The manifest must sit at Contents/Resources/PrivacyInfo.xcprivacy, which is the
         # only location App Store review looks in.
         shutil.copy2(PRIVACY_MANIFEST, resources / "PrivacyInfo.xcprivacy")
@@ -1277,6 +1398,7 @@ def assemble_app(executable, version, sign_identity=None, sandbox=False, notariz
                     "legal_gate": legal or {"ship_ready": None, "placeholders": None},
                     "research_weights_are_not_a_math_model": True,
                     "offline_training_not_included": True,
+                    "obfuscation": hardening,
                     "visual_assets": visual_assets,
                     **provenance})
         if not releasable:
@@ -1300,7 +1422,7 @@ def assemble_app(executable, version, sign_identity=None, sandbox=False, notariz
         # previous app exactly where it was.
         retire(APP)
         shutil.move(str(staged), APP)
-    return checks, smoke
+    return checks, smoke, hardening
 
 
 def sign_bundle(staged, sign_identity, entitlements):
@@ -1532,6 +1654,8 @@ def main(argv=None):
                         help="notarytool keychain profile name, e.g. 'luminfest-notary'.")
     parser.add_argument("--allow-template-legal", action="store_true",
                         help="Package despite unfilled legal placeholders. Template builds only; never for a release.")
+    parser.add_argument("--harden", action="store_true",
+                        help="Opt-in hardening pass: minify staged web assets and strip local native symbols. Recorded in distribution.json.")
     args = parser.parse_args(argv)
     legal_checks = legal_gate(args.allow_template_legal)
     if platform.system() != "Darwin" or platform.machine() != "arm64":
@@ -1570,9 +1694,10 @@ def main(argv=None):
     # is discovered the less of the build is thrown away.
     assert_backend_matches_tree()
     executable = native_executable(args.skip_native_build)
-    checks, bundle_smoke = assemble_app(executable, args.version, sign_identity=args.sign_identity,
-                                        sandbox=args.sandbox, notarize=args.notarize,
-                                        legal=legal_checks)
+    checks, bundle_smoke, hardening = assemble_app(
+        executable, args.version, sign_identity=args.sign_identity,
+        sandbox=args.sandbox, notarize=args.notarize, legal=legal_checks,
+        harden=args.harden)
     # The ticket must be stapled into the .app BEFORE it is copied into the DMG and the
     # zip, otherwise a zip-extracted app has no offline-valid ticket. Ordering here is a
     # Gatekeeper acceptance property, not a cosmetic detail.
@@ -1586,6 +1711,7 @@ def main(argv=None):
         "sign_identity": args.sign_identity, "sandboxed": args.sandbox,
         "notarization": notary, "app_notarization": app_notary,
         "legal_gate": legal_checks,
+        "obfuscation": hardening,
         "version": args.version,
         # The authoritative answer to "which file do I hand out": the artifacts this run
         # actually produced, with their sizes and digests.
@@ -1601,7 +1727,8 @@ def main(argv=None):
     append_ledger({"kind": "package", "version": args.version, "built_at": time.time(),
                    "artifacts": result["artifacts"], "sign_identity": args.sign_identity,
                    "sandboxed": args.sandbox, "notarized": bool(args.notarize),
-                   "legal_gate": legal_checks, "provenance": result["provenance"]})
+                   "legal_gate": legal_checks, "obfuscation": hardening,
+                   "provenance": result["provenance"]})
     print(f"Packaged: {APP}\nDMG: {dmg}\nArchive: {archive}", flush=True)
     if not args.sign_identity:
         print(DISTRIBUTION_NOTE, flush=True)

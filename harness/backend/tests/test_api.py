@@ -134,7 +134,7 @@ def test_receipts_hiding_idempotence_and_variants(client):
     h, _ = account(client)
     q = next_q(client, h)
     assert not {'answer', 'answer_id', 'answer_text', 'correct_answer', 'explanation'} & set(q)
-    assert set(q) == {'id', 'concept_id', 'concept_title', 'prompt', 'options', 'kind', 'mode', 'issued_at', 'receipt', 'progress', 'expected_seconds', 'selection_reason'}
+    assert set(q) == {'id', 'concept_id', 'concept_title', 'prompt', 'prompt_zh', 'options', 'kind', 'mode', 'issued_at', 'receipt', 'progress', 'expected_seconds', 'selection_reason', 'learner_reason', 'reason_key'}
     assert next_q(client, h)['receipt'] == q['receipt']
     payload = answer(q)
     result = client.post('/api/v1/attempts', headers=h, json=payload)
@@ -441,6 +441,26 @@ def test_password_whitespace_preserved(client):
     assert client.post('/api/v1/auth/login', json={'email': 'spaced@example.test', 'password': details['password']}).status_code == 200
 
 
+def test_reset_link_lands_on_a_usable_page(client):
+    """A reset token is useless if its link lands on a 404."""
+    r = client.get('/reset-password?token=test-token')
+    assert r.status_code == 200
+    assert 'Choose a new password' in r.text
+    assert '/api/v1/auth/reset-password' in r.text
+
+
+def test_duplicate_registration_points_to_sign_in(client):
+    """A repeat address must say what to do, not just what went wrong."""
+    details = {'name': 'Repeat Learner', 'email': 'repeat@example.test',
+               'password': 'long-secret-password'}
+    assert client.post('/api/v1/auth/register', json=details).status_code == 201
+    second = client.post('/api/v1/auth/register', json=details)
+    assert second.status_code == 409
+    assert 'already exists' in second.json()['detail']
+    assert 'Sign in' in second.json()['detail']
+    assert 'retry' not in second.json()['detail'].lower()
+
+
 def test_persisted_rate_limit(client):
     from app.security import rate_limit
     for _ in range(2):
@@ -571,8 +591,11 @@ def test_empirical_calibration_uses_authoritative_actual_attempts(client):
         assert calibration[q['id']]['count'] == 1
         assert calibration[q['id']]['successes'] == 0
     dashboard = client.get('/api/v1/dashboard', headers=h).json()
-    assert 'target=0.70' in dashboard['recommendation']['reason']
-    assert 'low_data' in dashboard['recommendation']['reason']
+    assert 'target=0.70' in dashboard['recommendation']['selection_reason']
+    assert 'low_data' in dashboard['recommendation']['selection_reason']
+    # Learner-facing copy stays free of internal model terms.
+    assert 'P(correct)' not in dashboard['recommendation']['reason']
+    assert 'low_data' not in dashboard['recommendation']['reason']
 
 
 def test_exam_default_abandon_body(client):

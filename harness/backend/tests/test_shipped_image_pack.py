@@ -182,6 +182,10 @@ def test_the_narrated_deck_carries_the_shipped_photograph(tmp_path, monkeypatch,
     used to be built with ``include_image`` unset by every caller, so no picture was ever
     attached and the client drew a bundled pattern instead. It also only ever asked the live
     search, which on the desktop build can only answer ``network_disabled``.
+
+    A figure slide now carries two distinct visuals: the generated SVG stays in ``visual``
+    and the curated photograph travels in ``photo``. The old assertion looked only at
+    ``visual`` and would have called that correct behaviour a dropped photograph.
     """
     from app.harness import presentation
     from test_media_pipeline import harness_context
@@ -193,14 +197,19 @@ def test_the_narrated_deck_carries_the_shipped_photograph(tmp_path, monkeypatch,
                                 lesson, {})
 
     photos = [slide for slide in deck['slides']
-              if (slide.get('visual') or {}).get('type') == 'photograph']
+              if (slide.get('photo') or {}).get('type') == 'photograph'
+              or (slide.get('visual') or {}).get('type') == 'photograph']
     assert photos, 'the deck dropped the curated photograph'
-    visual = photos[0]['visual']
-    assert visual['url'] == f"/api/v1/media/images/{visual['sha256']}/bytes"
+    for slide in photos:
+        # The vector drawing is the authoritative figure; a photo must never replace it.
+        if (slide.get('visual') or {}).get('type') == 'generated_figure':
+            assert slide['visual'].get('svg'), 'a photograph erased the generated figure'
+    photo = photos[0].get('photo') or photos[0]['visual']
+    assert photo['url'] == f"/api/v1/media/images/{photo['sha256']}/bytes"
     # The attribution is a condition of the licence, so it must travel with the picture to
     # the slide, not live only in the manifest.
-    assert visual['attribution']
-    assert visual['attribution'] == visual['credit']
+    assert photo['attribution']
+    assert photo['attribution'] == photo['credit']
 
 
 def test_the_shared_payload_names_the_attribution_under_both_keys():

@@ -295,6 +295,40 @@ def test_unfaithful_or_unsafe_resolver_output_never_reaches_the_board(settings, 
     assert nodes(settings, wa.scratch_board_id('learner-1')) == []
 
 
+SVG_REQUEST = {
+    'id': 'fraction_figure', 'region': 'scratch',
+    'content': {'type': 'svg', 'mode': 'description',
+                'description': 'Show three of four equal parts filled blue.',
+                'w': 560, 'h': 400},
+}
+SVG_MARKUP = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 120'>"
+    "<rect x='10' y='20' width='90' height='60' fill='#3b82f6'/>"
+    "<rect x='110' y='20' width='90' height='60' fill='#3b82f6'/>"
+    "<rect x='210' y='20' width='90' height='60' fill='#3b82f6'/>"
+    "<rect x='310' y='20' width='90' height='60' fill='#e2e8f0'/></svg>"
+)
+
+
+def test_a_described_svg_is_drawn_from_sanitized_markup(settings):
+    stub = StubResolver(reply={'title': 'Three fourths', 'spec': {'markup': SVG_MARKUP}})
+    result = agent(settings, stub).draw(copy.deepcopy(SVG_REQUEST))
+    assert result['status'] == wa.CODE_DRAWN, result
+    stored = nodes(settings, wa.scratch_board_id('learner-1'))
+    assert len(stored) == 1
+    payload = stored[0]['payload']
+    assert payload['type'] == 'svg'
+    assert 'viewBox=' in payload['spec']['markup']
+
+
+def test_a_hostile_svg_from_the_resolver_never_reaches_the_board(settings):
+    hostile = SVG_MARKUP.replace('</svg>', "<script>alert(1)</script></svg>")
+    stub = StubResolver(reply={'title': 'Attack', 'spec': {'markup': hostile}})
+    result = agent(settings, stub).draw(copy.deepcopy(SVG_REQUEST))
+    assert result['status'] == wa.CODE_UNRESOLVED, result
+    assert nodes(settings, wa.scratch_board_id('learner-1')) == []
+
+
 def test_resolver_exception_is_not_swallowed_into_a_fabricated_diagram(settings):
     result = agent(settings, StubResolver(raise_error=True)).draw(EXAMPLE)
     assert result['status'] == wa.CODE_UNRESOLVED

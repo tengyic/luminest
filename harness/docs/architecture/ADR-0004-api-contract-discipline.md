@@ -23,10 +23,12 @@ A route has an explicit contract when all four of these are true:
    [ADR-0001](ADR-0001-architecture-principles.md#3-errors-have-one-shape):
    `{"detail": <string>}`.
 
-The application does not publish an OpenAPI document: `docs_url=None`, `redoc_url=None`,
-`openapi_url=None` at `backend/app/main.py:763`. So the contract cannot be discovered from a
-running server. That is precisely why the declaration has to be in the code, and why
-`scripts/api_surface.py` exists: it is the only machine-readable description of the surface.
+A shipped learner instance does not publish an OpenAPI document: `docs_url=None`,
+`redoc_url=None`, and `openapi_url=None` unless `HARNESS_OPENAPI=1` is set for a CI build.
+The contract still has one owner — the FastAPI application — but it is now generated from
+that application rather than inferred from prose. `scripts/api_surface.py` remains the
+stable route-set baseline; `scripts/openapi_contract.py` freezes the full OpenAPI document
+and derives the web client's TypeScript types from it.
 
 ## What is true today
 
@@ -113,3 +115,27 @@ The 4/226 number is the honest starting point, and the direction of travel is th
 - The shared schema module is smaller than it looks. A client that wants typed access has to
   read 29 route-local classes as well as `schemas.py`. That is a known cost of the current
   layout, stated rather than hidden.
+
+## 2026-11-30 update — OpenAPI is the artifact, not a second schema
+
+The earlier text described the state before the contract gate existed. The rule now is:
+
+1. **FastAPI owns the contract.** CI builds the app with `HARNESS_OPENAPI=1`, calls
+   `app.openapi()`, and freezes the result at `backend/tests/fixtures/openapi.json`.
+2. **Client types are derived, never hand-maintained.** `webapp/src/generated/api-types.ts`
+   is generated from that artifact. A field drift in either direction fails
+   `scripts/openapi_contract.py --check`.
+3. **Recorded samples are executable.** `backend/tests/fixtures/contract_samples.json`
+   pins method, path, status and response keys for representative routes; the test suite
+   replays them against a live `TestClient` app. A response that loses a pinned field is
+   a failure, not a documentation edit.
+4. **Route-set baselining is still separate.** `api_surface.json` remains the cheap,
+   deterministic check that a route was added or removed. Every `/api/v1` route in it must
+   also appear in the OpenAPI artifact (Starlette path converters are normalised).
+5. **SSE has an additive envelope.** Every wire event carries `id`, `type` and `payload`;
+   legacy top-level fields remain for existing clients. There is no seq/gap protocol: a
+   client replays from the last remembered event id rather than from a server buffer.
+
+This is deliberately step (a) of the three-end strategy: it catches field drift without
+putting code generation into the native app's build path. Swift type generation is a later,
+conditional step — only if this gate keeps catching hand-written `Codable` mistakes.

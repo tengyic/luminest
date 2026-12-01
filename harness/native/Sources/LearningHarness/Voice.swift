@@ -419,7 +419,13 @@ enum SpeechLocale {
                                                       "wait": false,
                                                       "voice": voiceName,
                                                       "tone": tone]) {
-                clips = reply["clips"].array.map(\.string).filter { !$0.isEmpty }
+                // Clips are descriptor objects, not strings: flatten their `url`.
+                // Treating them as strings used to leave the queue empty and silently
+                // swap the product voice for the Mac's system voice on every reply.
+                clips = reply["clips"].array.compactMap { clip in
+                    let url = clip["url"].string
+                    return url.isEmpty ? nil : url
+                }
                 let first = reply["url"].string
                 if clips.isEmpty, !first.isEmpty {
                     clips = [first]

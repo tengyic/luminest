@@ -1,22 +1,48 @@
 import Foundation
 
 extension AppStore {
+    /// The concept a tutor turn is scoped to, even when no lesson has been opened.
+    ///
+    /// Asking the teacher is a conversation, not a lesson-only feature: a learner on
+    /// Today must be able to speak a question and get an answer. When nothing is
+    /// selected, use the first concept of the active course so the turn still has
+    /// real curriculum context. `general` is the last resort for an account whose
+    /// course has no concepts yet — the backend accepts it as an unscoped turn.
+    var chatConceptID: String {
+        if !selectedConcept.isEmpty { return selectedConcept }
+        if let first = curriculum["concepts"].array.first {
+            let id = first["id"].string
+            if !id.isEmpty { return id }
+        }
+        if let first = graph["concepts"].array.first {
+            let id = first["id"].string
+            if !id.isEmpty { return id }
+        }
+        return "general"
+    }
+
     func loadChat() async {
-        let id = selectedConcept, version = epoch
-        guard !id.isEmpty else { return }
+        let id = chatConceptID, version = epoch
+        // The header lives outside the transcript. Refresh it here too so a config
+        // change made in Settings is reflected the next time the learner opens chat,
+        // without waiting for a full app refresh.
+        await load("/settings/model-config") { self.modelStatus = $0 }
+        // No selected lesson: there is no stored conversation to replay, and asking
+        // the backend for a 'general' history would turn an empty state into an error.
+        guard !id.isEmpty, id != "general" else { messages = []; chatMedia = []; return }
         do {
             let result = try await api.json("/chat", query: [URLQueryItem(name: "concept_id", value: id)])
-            guard version == epoch, id == selectedConcept, authenticated else { return }
+            guard version == epoch, id == chatConceptID, authenticated else { return }
             messages = result["messages"].isNull ? result.array : result["messages"].array
             chatMedia = []
-        } catch { if epoch == version && id == selectedConcept { record(error) } }
+        } catch { if epoch == version && id == chatConceptID { record(error) } }
     }
     func sendMessage(_ text: String) async {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !selectedConcept.isEmpty, !chatBusy else { return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !chatBusy else { return }
         // Asking is the clearest evidence there is that the learner is here; without this
         // the interval check would keep asking the server about someone who is talking.
         noteLearnerAction()
-        let version = epoch, id = selectedConcept
+        let version = epoch, id = chatConceptID
         chatBusy = true
         chatActivities = []
         speechStatus = ""
@@ -57,10 +83,15 @@ extension AppStore {
             // assistant message so the chat can render them inline; the learner's
             // input state is later posted to /interactive/evidence by the view.
             var interactive: [JSON] = []
+            // Who actually answered. The backend puts the resolved answerer on turn_end;
+            // a hardcoded "grounded tutor" caption made model replies look degraded.
+            var answerer = ""
+            var groundedOffline = false
             var streamed = false
+            var sawTurnEnd = false
             do {
                 for try await event in api.serverEvents("/agent/stream", body: request) {
-                    guard epoch == version, id == selectedConcept else { return }
+                    guard epoch == version, id == chatConceptID else { return }
                     events.append(event.payload)
                     switch event.name {
                     case "tool_call":
@@ -76,28 +107,38 @@ extension AppStore {
                     case "message_delta":
                         reply += event.payload["text"].string
                     case "turn_end":
+                        sawTurnEnd = true
                         reason = event.payload["reason"].string
                         speechDescriptor = event.payload["speech"]
                         notice = event.payload["notice"]
                         interactive = event.payload["interactive"].array
+                        answerer = event.payload["answered_by"].string
+                        if answerer.isEmpty { answerer = event.payload["provider"].string }
+                        groundedOffline = event.payload["grounded_offline"].bool
                     default:
                         break
                     }
                 }
-                streamed = true
+                // A stream that ends before `turn_end` is a truncated turn, not a
+                // finished one. Treating it as complete produced the empty bubble with
+                // "finish_reason: unknown"; the JSON route still holds the answer.
+                streamed = sawTurnEnd && !reply.isEmpty
             } catch {
                 // A backend without `/agent/stream`, or a connection that dropped
                 // mid-turn. The JSON route carries the same answer, so fall through to
                 // it rather than reporting a failure the learner does not have.
             }
             if !streamed {
-                let result = try await api.json("/agent/chat", method: "POST", body: request)
-                guard epoch == version, id == selectedConcept else { return }
+                let result = try await api.json("/agent/chat", method: "POST", body: request, timeout: 300)
+                guard epoch == version, id == chatConceptID else { return }
                 reply = result["message"].string
                 reason = result["finish_reason"].string
                 speechDescriptor = result["speech"]
                 notice = result["notice"]
                 interactive = result["interactive"].array
+                answerer = result["answered_by"].string
+                if answerer.isEmpty { answerer = result["provider"].string }
+                groundedOffline = result["grounded_offline"].bool
                 events = result["events"].array
                 for event in events {
                     switch event["type"].string {
@@ -116,14 +157,16 @@ extension AppStore {
                     }
                 }
             }
-            guard epoch == version, id == selectedConcept else { return }
+            guard epoch == version, id == chatConceptID else { return }
             messages.append(try JSON.make(["role": "user", "content": text]))
             if !reply.isEmpty {
                 // Built as a JSON object directly (rather than JSON.make) because the
                 // interactive declarations are already `JSON` values, which are not
                 // JSONSerialization-compatible `Any` inputs to JSON.make.
                 var assistant: [String: JSON] = ["role": .string("assistant"),
-                                                 "content": .string(reply)]
+                                                 "content": .string(reply),
+                                                 "provider": .string(answerer),
+                                                 "grounded_offline": .bool(groundedOffline)]
                 if !interactive.isEmpty { assistant["interactive"] = .array(interactive) }
                 messages.append(.object(assistant))
             }
@@ -135,9 +178,14 @@ extension AppStore {
             if reply.isEmpty && reason != "completed" {
                 let why = notice["reason"].string
                 let next = notice["next_action"].string
-                let detail = why.isEmpty
-                    ? "The tutor turn finished without a reply (finish_reason: \(reason.isEmpty ? "unknown" : reason))."
-                    : "\(why)\n\(next)"
+                let detail: String
+                if !why.isEmpty {
+                    detail = "\(why)\n\(next)"
+                } else if reason.isEmpty {
+                    detail = "The tutor returned no answer and the server sent no reason. Try again; if it repeats, check the Language model setting."
+                } else {
+                    detail = "The tutor turn finished without a reply (finish_reason: \(reason)). Try again in a moment."
+                }
                 record(AppFailure(message: detail, status: nil))
             }
             connected = true

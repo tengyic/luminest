@@ -1610,7 +1610,7 @@ AP_CHEMISTRY = {
                     c('Buffers',
                       'A weak acid and its conjugate base resist pH change by neutralising added '
                       'acid or base.',
-                      ['buffer', 'conjugate base', 'pH resistance'],
+                      ['buffer', 'conjugate base', 'resistance to pH change'],
                       ['Ka, Kb and conjugate pairs']),
                     c('The Henderson-Hasselbalch equation',
                       'pH depends on pKa and the ratio of conjugate base to acid, which is the '

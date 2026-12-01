@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from app import lecture
 from app.config import Settings
 from app.main import create_app
 
@@ -33,6 +34,29 @@ def _account(client):
     })
     assert response.status_code == 201, response.text
     return {'Authorization': 'Bearer ' + response.json()['token']}
+
+
+def test_two_learners_get_separate_concept_boards(lecture_client):
+    """A concept board is deterministic per owner, not global.
+
+    A bare ``board-<concept>`` was claimed by the first learner; the second hit
+    409 "That board id is taken" and saw an empty canvas with no undo history.
+    """
+    headers = []
+    for index in (1, 2):
+        response = lecture_client.post('/api/v1/auth/register', json={
+            'name': f'learner{index}', 'email': f'learner{index}@example.test',
+            'password': 'long-secret-password',
+        })
+        assert response.status_code == 201, response.text
+        headers.append({'Authorization': 'Bearer ' + response.json()['token']})
+    first = lecture_client.post('/api/v1/lecture/fractions/start', headers=headers[0]).json()
+    second = lecture_client.post('/api/v1/lecture/fractions/start', headers=headers[1]).json()
+    assert first['board_id'] != second['board_id']
+    assert first['board_id'].startswith('board-fractions-')
+    assert second['board_id'].startswith('board-fractions-')
+    assert lecture_client.get('/api/v1/boards/' + second['board_id'],
+                              headers=headers[0]).status_code == 404
 
 
 def test_the_lecture_compiles_to_the_requested_length(lecture_client):
@@ -76,24 +100,127 @@ def test_a_longer_lecture_is_longer_rather_than_the_same_nine_pages_stretched(le
     assert len(titles) == len(set(titles)), 'two pages of one lecture must not share a title'
 
 
+def test_compile_bounds_the_provider_call_below_the_client_wait(monkeypatch, tmp_path):
+    """A compile is one synchronous request; it must not inherit the 240 s tutor timeout.
+
+    The app waits minutes for a compile, but a *stalled* model must still fall back to the
+    deterministic storyboard promptly. The bound is asserted against the client's own
+    long-wait budget (900 s) and the measured compile time (~51 s).
+    """
+    from app.harness import provider as provider_module
+    from pathlib import Path
+
+    from dataclasses import replace
+
+    seen = {}
+    monkeypatch.setenv('HARNESS_DATA_DIR', str(tmp_path))
+
+    def fake_chat(settings, messages, **kwargs):
+        seen.update(kwargs)
+        usage = kwargs.get('usage_out')
+        if usage is not None:
+            usage['error_detail'] = 'HTTP 402: Insufficient Balance'
+        return None  # model unavailable -> deterministic fallback
+
+    monkeypatch.setattr(provider_module, 'chat', fake_chat)
+    settings = replace(Settings.from_env(), data_dir=tmp_path)
+    plan = lecture.compile_lecture(settings, {'id': 'fractions', 'title': 'Fractions'},
+                                   {'blocks': [{'body': 'A fraction names part of a whole.'}]},
+                                   minutes=45)
+    assert plan['source'] == 'deterministic-fallback'
+    assert plan['model_reason'] == 'HTTP 402: Insufficient Balance'
+    assert seen.get('timeout') == lecture.COMPILE_TIMEOUT_SECONDS
+    assert 51 < lecture.COMPILE_TIMEOUT_SECONDS < 900, (
+        'compile bound must sit above a real compile and below the client wait')
+
+
+def test_a_fallback_storyboard_is_replaced_once_a_model_can_answer(monkeypatch, tmp_path):
+    """Configuring a model must visibly change the lecture, not be hidden by a 7-day cache."""
+    from dataclasses import replace
+
+    from app import model_config
+    from app.harness import provider
+
+    monkeypatch.setenv('HARNESS_DATA_DIR', str(tmp_path))
+    settings = replace(Settings.from_env(), data_dir=tmp_path)
+    concept = {'id': 'fractions', 'title': 'Fractions'}
+
+    monkeypatch.setattr(provider, 'chat', lambda *a, **k: None)
+    first = lecture.compile_lecture(settings, concept, minutes=45)
+    assert first['source'] == 'deterministic-fallback'
+    assert first['model_signature'] == 'model-required'
+
+    # The user adds a working model in Settings. Same cache file, new answer expected.
+    monkeypatch.setattr(provider, 'available', lambda s: True)
+    monkeypatch.setattr(model_config, 'effective', lambda s: model_config.ModelConfig(
+        provider='openai', provider_url='https://example.test/v1',
+        provider_model='model-1', provider_key='key-1'))
+    calls = []
+
+    def model_chat(_settings, _messages, **_kwargs):
+        calls.append(1)
+        return '{"title":"Model plan","segments":[]}'
+
+    monkeypatch.setattr(provider, 'chat', model_chat)
+    monkeypatch.setattr(lecture, '_normalise', lambda raw, c, l, m: {
+        'title': 'Model plan', 'source': 'model',
+        'segments': [{'index': i} for i in range(6)]})
+
+    second = lecture.compile_lecture(settings, concept, minutes=45)
+    assert second['source'] == 'model'
+    assert len(calls) == 1
+    assert second['model_signature'] != first['model_signature']
+
+
+def test_a_dead_model_is_not_called_on_every_page(monkeypatch, tmp_path):
+    """A failed recompile gets a cooldown; a broken key must not stall every segment."""
+    from dataclasses import replace
+
+    from app import model_config
+    from app.harness import provider
+
+    monkeypatch.setenv('HARNESS_DATA_DIR', str(tmp_path))
+    settings = replace(Settings.from_env(), data_dir=tmp_path)
+    concept = {'id': 'fractions', 'title': 'Fractions'}
+    monkeypatch.setattr(provider, 'chat', lambda *a, **k: None)
+    lecture.compile_lecture(settings, concept, minutes=45)
+
+    monkeypatch.setattr(provider, 'available', lambda s: True)
+    monkeypatch.setattr(model_config, 'effective', lambda s: model_config.ModelConfig(
+        provider='openai', provider_url='https://example.test/v1',
+        provider_model='model-1', provider_key='key-1'))
+    calls = []
+
+    def failing_chat(*_a, **_k):
+        calls.append(1)
+        return None
+
+    monkeypatch.setattr(provider, 'chat', failing_chat)
+    lecture.compile_lecture(settings, concept, minutes=45)
+    lecture.compile_lecture(settings, concept, minutes=45)
+    assert len(calls) == 1
+
+
 def test_starting_the_lecture_draws_the_first_page_on_the_stage_board(lecture_client):
     headers = _account(lecture_client)
     started = lecture_client.post('/api/v1/lecture/fractions/start', headers=headers)
     assert started.status_code == 200, started.text
     body = started.json()
-    # The Stage binds ``board-<concept>``; resolving ``fractions`` to a graph node must not
-    # move the lecture onto a different document.
-    assert body['board_id'] == 'board-fractions'
+    # The board stays deterministic for one learner and one concept, and is namespaced
+    # by owner so a second account cannot collide on the same document.
+    board_id = body['board_id']
+    assert board_id.startswith('board-fractions-')
+    assert len(board_id.rsplit('-', 1)[-1]) == 8
     assert body['board_version'] >= 1
 
     segment = lecture_client.post('/api/v1/lecture/fractions/segment/0', headers=headers)
     assert segment.status_code == 200, segment.text
     payload = segment.json()
     assert payload['index'] == 0
-    assert payload['board_id'] == 'board-fractions'
+    assert payload['board_id'] == board_id
     assert payload['board_version'] > body['board_version']
 
-    board = lecture_client.get('/api/v1/boards/board-fractions', headers=headers)
+    board = lecture_client.get('/api/v1/boards/' + board_id, headers=headers)
     assert board.status_code == 200, board.text
     nodes = board.json()['board']['nodes']
     assert len(nodes) >= 5

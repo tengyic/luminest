@@ -22,9 +22,18 @@ from dataclasses import replace
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app.harness import media
+from app.main import create_app
 from test_api import account, client, settings  # noqa: F401 - fixtures and helper
+
+
+@pytest.fixture
+def client(settings):  # noqa: F811 - module override: these routes are closed-beta free
+    beta = replace(settings, media_enabled=True, alpha_free=True)
+    with TestClient(create_app(beta)) as test_client:
+        yield test_client
 
 #: A real 1x1 PNG. The bytes matter: the cache sniffs the magic number before it will store
 #: anything, so a placeholder string would be refused for the wrong reason.
@@ -35,7 +44,9 @@ PNG = base64.b64decode(
 @pytest.fixture
 def media_settings(settings):  # noqa: F811 - depends on the imported fixture
     """The default test settings, with outbound media explicitly permitted."""
-    return replace(settings, media_enabled=True)
+    # The fetch route is capability-gated. Closed beta is explicitly free for the
+    # cohort, so the acquisition tests keep exercising acquisition rather than billing.
+    return replace(settings, media_enabled=True, alpha_free=True)
 
 
 def _no_network(*args, **kwargs):

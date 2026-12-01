@@ -38,6 +38,33 @@ final class InteractionTargetTests: XCTestCase {
     }
 }
 
+/// The tutor header is a health indicator, not a transcript summary. Inferring it from the
+/// last assistant message made a failed turn with no reply look like an unconfigured
+/// model even when a key was saved in Settings.
+final class TutorModelStatusLabelTests: XCTestCase {
+    func testConfiguredLabelKeepsItsProviderPrefix() throws {
+        let status = try JSON.make([
+            "configured": true,
+            "label": "openai:deepseek-flash",
+        ])
+        let label = status["label"].string.isEmpty ? "model-required" : status["label"].string
+        let offline = !status["configured"].bool
+        XCTAssertFalse(offline)
+        XCTAssertEqual(offline ? label : "Provider: " + label, "Provider: openai:deepseek-flash")
+    }
+
+    func testUnconfiguredLabelIsModelRequiredWithNoProviderPrefix() throws {
+        let status = try JSON.make([
+            "configured": false,
+            "label": "model-required",
+        ])
+        let label = status["label"].string.isEmpty ? "model-required" : status["label"].string
+        let offline = !status["configured"].bool
+        XCTAssertTrue(offline)
+        XCTAssertEqual(offline ? label : "Provider: " + label, "model-required")
+    }
+}
+
 final class VoiceActivityDetectorTests: XCTestCase {
     func testQuietRoomDoesNotCountAsSpeech() {
         var detector = VoiceActivityDetector()

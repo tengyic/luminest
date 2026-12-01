@@ -226,9 +226,11 @@ def test_every_foreign_key_into_users_cascades_or_nulls(settings):
     seven tables the policy names.
     """
     from app.db import Base, make_database
+    from app.user_scope import unscoped
 
     engine, _ = make_database(settings)
-    Base.metadata.create_all(engine)
+    with unscoped('test schema setup'):
+        Base.metadata.create_all(engine)
     try:
         with engine.connect() as connection:
             tables = [row[0] for row in connection.execute(text(

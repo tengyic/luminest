@@ -282,6 +282,11 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ('POST', '/api/v1/auth/login'),
     ('POST', '/api/v1/auth/refresh'),
     ('POST', '/api/v1/auth/forgot-password'),
+    # The reset page consumes a one-time token from the query string. That token
+    # is a credential to the HTTP boundary but not a bearer token, so no resolver
+    # can mark it satisfied; the page is served by ``web_routes.public_router``,
+    # deliberately without a resolver, and is public by reviewed design.
+    ('GET', '/reset-password'),
     ('POST', '/api/v1/auth/reset-password'),
     ('POST', '/api/v1/feedback'),
     ('POST', '/api/v1/waitlist'),

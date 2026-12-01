@@ -33,6 +33,7 @@ from sqlalchemy import inspect, text
 
 from app.config import Settings
 from app.db import SCHEMA_VERSION, make_database
+from app.user_scope import unscoped
 from scripts.init_db import _needs_upgrade, initialize
 
 
@@ -67,17 +68,20 @@ def _snapshot(engine):
 def _strip_v6(engine):
     """Rewrite a freshly created v6 database into the shape a v5 database actually has."""
     with engine.begin() as connection:
-        for table in V6_TABLES:
-            connection.execute(text(f'DROP TABLE IF EXISTS {table}'))
-        for table, columns in V6_COLUMNS.items():
-            for column in columns:
-                # SQLite refuses to drop an indexed column, so drop the index first.
-                for _, index, *_ in connection.execute(text(f'PRAGMA index_list({table})')).fetchall():
-                    indexed = {row[2] for row in connection.execute(text(f'PRAGMA index_info({index})'))}
-                    if column in indexed:
-                        connection.execute(text(f'DROP INDEX IF EXISTS {index}'))
-                connection.execute(text(f'ALTER TABLE {table} DROP COLUMN {column}'))
-        connection.execute(text('UPDATE schema_version SET version = 5 WHERE id = 1'))
+        # Deliberate operator-level schema rewrite; the tenant guard requires a
+        # reason for DDL touching learner-owned tables.
+        with unscoped('test setup: rewrite a v6 schema into a v5 shape'):
+            for table in V6_TABLES:
+                connection.execute(text(f'DROP TABLE IF EXISTS {table}'))
+            for table, columns in V6_COLUMNS.items():
+                for column in columns:
+                    # SQLite refuses to drop an indexed column, so drop the index first.
+                    for _, index, *_ in connection.execute(text(f'PRAGMA index_list({table})')).fetchall():
+                        indexed = {row[2] for row in connection.execute(text(f'PRAGMA index_info({index})'))}
+                        if column in indexed:
+                            connection.execute(text(f'DROP INDEX IF EXISTS {index}'))
+                    connection.execute(text(f'ALTER TABLE {table} DROP COLUMN {column}'))
+            connection.execute(text('UPDATE schema_version SET version = 5 WHERE id = 1'))
 
 
 def test_upgrading_the_previous_version_matches_a_fresh_schema(settings):
@@ -139,7 +143,8 @@ def test_a_missing_table_counts_as_drift_at_the_current_stamp(settings):
         assert _needs_upgrade(engine, SCHEMA_VERSION) is False
 
         with engine.begin() as connection:
-            connection.execute(text('DROP TABLE perspective_reviews'))
+            with unscoped('test setup: drop a declared table to exercise repair'):
+                connection.execute(text('DROP TABLE perspective_reviews'))
         assert 'perspective_reviews' not in inspect(engine).get_table_names()
         assert _needs_upgrade(engine, SCHEMA_VERSION) is True
     finally:
@@ -162,7 +167,8 @@ def test_a_current_stamp_missing_a_declared_table_is_repaired_without_losing_dat
             # keeps the assertion independent of any model's NOT NULL requirements.
             connection.execute(text('CREATE TABLE learner_data_probe (value text)'))
             connection.execute(text("INSERT INTO learner_data_probe VALUES ('survives')"))
-            connection.execute(text('DROP TABLE perspective_reviews'))
+            with unscoped('test setup: drop a declared table to exercise repair'):
+                connection.execute(text('DROP TABLE perspective_reviews'))
         assert 'perspective_reviews' not in _snapshot(engine)
 
         initialize(engine)

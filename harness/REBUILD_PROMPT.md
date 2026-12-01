@@ -46,34 +46,48 @@ got no response.
 
 ---
 
-## 3. Verified root cause — start here, do not re-derive
+## 3. Root cause — FIXED 2026-11-08, do not re-derive
 
-**There is no answer channel.** A learner's response is never captured anywhere.
+**Historical defect (verified 2026-11-04, reproduced below).** A learner's response was
+never captured. `check_understanding` served a question and recorded nothing;
+`AdvanceInput` carried only `order`/`outcome`/`seconds`/`note`, so the client advanced a
+block with `outcome: "done"` without the choice. No endpoint accepted an answer. The
+consequence was: no attempt row, `learning_states` stuck at `PRIOR` 0.15, no diagnosis,
+and FSRS / IRT / KST / adaptation starved of input — the lesson degraded to a slideshow.
 
-| Evidence | Location |
-|---|---|
-| `check_understanding` serves a question and records nothing. Its own note reads "Answers and diagnoses stay server-side until the attempt is scored" — nothing scores. | `backend/app/harness/toolbox.py:617` |
-| `AdvanceInput` = `order`, `outcome ∈ {done, skipped}`, `seconds`, `note`. **No answer field.** | `backend/app/routes_procedure.py:137` |
-| The client advances with `outcome: "done"` — the block completes without the choice. | `native/Sources/LearningHarness/LessonProcedure.swift:396` |
-| No endpoint among 102 accepts an answer; no tool among 51 records one. | verified 2026-11-04 |
+**Current state — repaired in `cbe84d3` ("Repair the learning evidence loop").** The
+answer channel now has exactly one scoring path:
 
-Consequence chain, which explains both symptoms:
+- `check_understanding` (`backend/app/harness/toolbox.py`, currently near line 913) issues
+  a signed question receipt through `app/receipts.py` and explicitly directs the caller to
+  `POST /api/v1/attempts`. It writes no attempt itself — issuing a question is not evidence.
+- `GET /api/v1/procedure/runs/{run_id}/next-item` issues the same receipt shape for a
+  block's bound question. `AdvanceInput` deliberately still has **no answer field**: the
+  answer goes to `/attempts`, so a lesson answer and a practice answer are graded by one
+  implementation and write one kind of `attempt` row. A second grader in the advance route
+  would eventually disagree with the first.
+- `POST .../advance` returns **409** while a commitment block's bound questions have no
+  recorded attempt. `skipped` stays an honest, available outcome.
+- Native `LessonProcedure.swift` and the web `Quiz.tsx` both POST `question_id` + signed
+  `receipt` to `/attempts`. Attempt rows move `learning_states`; diagnosis, FSRS scheduling
+  and replanning have real input again.
 
-1. No attempt row is written.
-2. `learning_states` never moves off `PRIOR` 0.15 ("no attempts yet").
-3. No diagnosis can fire — not concept, not calculation, not procedure.
-4. Adaptation, FSRS scheduling, IRT/KST, and the memory curve all starve for input.
-5. The lesson degrades to a slideshow. In chat, a procedure block cannot be advanced at
-   all, which is the "no response" the user saw.
+**Evidence, not assertion.** `harness/docs/evidence/2026-11-08-first-person.md` records a
+29/29 run on a fresh DB with a brand-new learner, an unseen topic and no seeded content:
+step 09a shows `done` refused with `attempts: 0 → 0`, step 09b the signed question, step 09c
+graded answers, step 09d `done` accepted, step 12 `learning_states` moved with an FSRS
+state, and step 13 a recompiled plan. Re-run on 2026-11-30 against schema 13: the same
+answer-channel steps all pass (28/29 overall; the one failure is an absent external
+VoiceStudio backend at `127.0.0.1:3900`, i.e. a declared dependency, not a scoring defect).
 
-**Second, independent cause of thin content.** `_require_teacher`
-(`backend/app/harness/toolbox.py:855`) refuses every asset-creation tool for a learner
-role, and `_ensure_operator` promotes only the oldest account. A freshly registered user is
-a learner, so the harness *declines to generate* and the UI looks content-starved. Confirm
+**Second, independent cause of thin content — still open.** `_require_teacher`
+(`backend/app/harness/toolbox.py`) refuses every asset-creation tool for a learner role,
+and `_ensure_operator` promotes only the oldest account. A freshly registered user is a
+learner, so the harness *declines to generate* and the UI can look content-starved. Confirm
 this before concluding the content is missing.
 
-Fix these two before building anything new. A feature added on top of a broken answer
-channel will also appear broken.
+Do not rebuild the answer channel; it is wired end to end. The remaining work is the
+content-authoring gate and the items in §6.
 
 ---
 

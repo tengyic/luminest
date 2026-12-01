@@ -11,6 +11,26 @@ struct SimulationParameter: Identifiable, Equatable {
         guard !id.isEmpty, !json["min"].isNull, !json["max"].isNull, lo.isFinite, hi.isFinite, value.isFinite, lo < hi, abs(lo) <= 1_000_000, abs(hi) <= 1_000_000 else { return nil }
         return SimulationParameter(id: id, label: json.text("label", fallback: id), range: lo...hi, value: min(hi, max(lo, value)))
     }
+
+    /// Schema repair for a lesson parameter. `parse` stays strict so a caller that
+    /// validates untrusted input can still reject it; a lesson authored by the curriculum
+    /// is trusted content, and a broken bound there should degrade to a safe slider
+    /// instead of hiding the whole exploration area.
+    static func parseLessonParameter(_ json: JSON) -> SimulationParameter? {
+        if let strict = parse(json) { return strict }
+        let id = json["id"].string
+        guard !id.isEmpty else { return nil }
+        let requestedLo = json["min"].double
+        let requestedHi = json["max"].double
+        let requestedValue = json["value"].double
+        let base = requestedLo.isFinite ? min(max(requestedLo, -1_000_000), 1_000_000 - 1)
+                                        : (requestedValue.isFinite ? min(max(requestedValue, -1_000_000), 1_000_000 - 1) : 0)
+        let hi = requestedHi.isFinite && requestedHi > base
+            ? min(requestedHi, 1_000_000) : base + 1
+        let value = requestedValue.isFinite ? requestedValue : base
+        return SimulationParameter(id: id, label: json.text("label", fallback: id),
+                                   range: base...hi, value: min(hi, max(base, value)))
+    }
 }
 enum PlotMath {
     static let kinds: Set<String> = ["linear", "quadratic", "systems", "equations", "expression", "balance", "slope", "polynomial", "ratio", "probability"]
@@ -44,7 +64,6 @@ struct StudioView: View {
     @StateObject private var speech = LessonSpeech()
     @State private var presenting = false
     @State private var activeSection = 0
-    @State private var showBoard = false
     @State private var showLecture = false
 
     /// Indices of lesson blocks that carry a heading — these are the "sections" the
@@ -79,12 +98,15 @@ struct StudioView: View {
         VStack(alignment: .leading, spacing: 20) {
             ConceptPicker()
             LevelCard()
-            // The Stage: one big preview surface the lesson, the tutor and the student all
-            // share — whiteboard / deck / web / assets. It sits between the concept and the
-            // transcript because it IS the shared object of attention during teaching.
-            StageView()
+            // The course board lives in the 45-minute lecture theater, not here. An earlier
+            // build put a second board in the studio beside the lesson; it opened a separate
+            // store, fought with the theater over the same `board-<concept>` document and
+            // showed "board id is taken" when the tutor had already created it. One course
+            // surface is enough — the lecture below owns it.
             if store.lesson.isNull {
-                Card { EmptyState(icon: "book.pages", title: store.concepts.isEmpty ? "Your studio is ready" : "Choose an idea to begin", message: "Lessons come from the backend curriculum, with source material and validated native experiments.") }
+                Card { EmptyState(icon: "book.pages",
+                                  title: L10n.t(store.concepts.isEmpty ? "studio.empty.ready" : "studio.empty.choose"),
+                                  message: L10n.t("studio.empty.detail")) }
             } else {
                 HStack(alignment: .top, spacing: 20) {
                     lessonBody.frame(maxWidth: .infinity)
@@ -96,7 +118,6 @@ struct StudioView: View {
         .sheet(isPresented: $store.showDeck) { NarratedDeckView() }
         .sheet(isPresented: $store.showDeckEditor) { DeckEditorView(deckID: store.selectedConcept, store: store).frame(minWidth: 900, minHeight: 620) }
         .sheet(isPresented: $store.showPlayground) { PlaygroundSheet() }
-        .sheet(isPresented: $showBoard) { BoardSheet(conceptID: store.selectedConcept) }
         .sheet(isPresented: $showLecture) {
             LectureTheater(conceptID: store.selectedConcept).environmentObject(store)
         }
@@ -120,20 +141,30 @@ struct StudioView: View {
                         }
                     }
                     HStack {
-                        Button { speech.stop(); showLecture = true } label: { Label("45-min lecture", systemImage: "play.rectangle.on.rectangle") }.buttonStyle(LuminfestButtonStyle(primary: true)).disabled(store.selectedConcept.isEmpty).help("Speak, turn pages, draw each whiteboard page, and show media for 45 minutes").accessibilityIdentifier("lesson.lecture")
-                        Button { if speech.isSpeaking { speech.stop() } else { speech.read(lesson: store.lesson) } } label: { Label(speech.isSpeaking ? "Stop reading" : "Read lesson aloud", systemImage: "speaker.wave.2") }.buttonStyle(LuminfestButtonStyle(primary: false)).accessibilityIdentifier("lesson.read")
-                        Button { speech.stop(); presenting = true } label: { Label("Explain mode", systemImage: "rectangle.on.rectangle") }.buttonStyle(LuminfestButtonStyle(primary: false)).accessibilityIdentifier("lesson.present")
-                        Button { store.run { await store.buildDeck() } } label: { Label(store.deckBusy ? "Assembling deck…" : "Narrated deck", systemImage: "film.stack") }.buttonStyle(LuminfestButtonStyle(primary: false)).disabled(store.deckBusy || store.selectedConcept.isEmpty).accessibilityIdentifier("lesson.deck")
-                        Button { showBoard = true } label: { Label("Board", systemImage: "square.and.pencil") }.buttonStyle(LuminfestButtonStyle(primary: false)).disabled(store.selectedConcept.isEmpty).accessibilityIdentifier("lesson.board")
+                        Button { speech.stop(); showLecture = true } label: { Label(L10n.t("studio.actions.lecture"), systemImage: "play.rectangle.on.rectangle") }.buttonStyle(LuminfestButtonStyle(primary: true)).disabled(store.selectedConcept.isEmpty).help("Speak, turn pages, draw each whiteboard page, and show media for 45 minutes").accessibilityIdentifier("lesson.lecture")
+                        Button { if speech.isSpeaking { speech.stop() } else { speech.read(lesson: store.lesson) } } label: { Label(speech.isSpeaking ? L10n.t("studio.actions.stop") : L10n.t("studio.actions.read"), systemImage: "speaker.wave.2") }.buttonStyle(LuminfestButtonStyle(primary: false)).accessibilityIdentifier("lesson.read")
+                        Button { store.run { await store.buildDeck() } } label: { Label(store.deckBusy ? "Assembling deck…" : L10n.t("studio.actions.deck"), systemImage: "film.stack") }.buttonStyle(LuminfestButtonStyle(primary: false)).disabled(store.deckBusy || store.selectedConcept.isEmpty).accessibilityIdentifier("lesson.deck")
                     }
+                    // Presentation and board tools are real capabilities but not the
+                    // first thing a learner needs. They stay one disclosure away so the
+                    // common path (read / listen / practice) reads first.
+                    DisclosureGroup(L10n.t("studio.actions.more")) {
+                        HStack {
+                            Button { speech.stop(); presenting = true } label: { Label(L10n.t("studio.actions.present"), systemImage: "rectangle.on.rectangle") }.buttonStyle(LuminfestButtonStyle(primary: false)).accessibilityIdentifier("lesson.present")
+                            Button { showLecture = true } label: { Label(L10n.t("studio.actions.board"), systemImage: "square.and.pencil") }.buttonStyle(LuminfestButtonStyle(primary: false)).disabled(store.selectedConcept.isEmpty).help("Open the course board in the 45-minute lecture theater — the one board the tutor draws on").accessibilityIdentifier("lesson.board")
+                        }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(Palette.secondary)
                     // Which engine is actually talking. VoiceStudio when the local
                     // backend answers, this Mac's voice when it does not — said out
                     // loud rather than implied, because "no third-party AI" stops
-                    // being true the moment the backend is up.
-                    Text(speech.usingBackendVoice
-                         ? "Read by the local VoiceStudio voice backend — the same voice the tutor uses."
-                         : "Read by this Mac's built-in voice. Start VoiceStudio for the tutor's voice; the button falls back to this one when it is not running.")
-                        .font(.system(size: 10)).foregroundStyle(Palette.secondary)
+                    // being true the moment the backend is up. The paragraph is true
+                    // but not the lesson: it sits behind "Learn more".
+                    DisclosureGroup(L10n.t("studio.learnMore")) {
+                        Text(L10n.t(speech.usingBackendVoice ? "studio.voice.local" : "studio.voice.system"))
+                            .font(.system(size: 10)).foregroundStyle(Palette.secondary)
+                    }
+                    .font(.system(size: 10)).foregroundStyle(Palette.secondary)
                     if !speech.status.isEmpty {
                         Text(speech.status).font(.system(size: 10)).foregroundStyle(Palette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -147,7 +178,7 @@ struct StudioView: View {
                                     .padding(.vertical, 4)
                                     .background(isActiveSectionBlock(index) ? Palette.surfaceSubtle : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
-                            Button { store.run { await store.startQuestion(mode: "practice", concept: store.selectedConcept) } } label: { Label("Put it into practice", systemImage: "arrow.right") }.buttonStyle(LuminfestButtonStyle()).accessibilityIdentifier("practice.start")
+                            Button { store.run { await store.startQuestion(mode: "practice", concept: store.selectedConcept) } } label: { Label(L10n.t("studio.actions.practice"), systemImage: "arrow.right") }.buttonStyle(LuminfestButtonStyle()).accessibilityIdentifier("practice.start")
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if lessonSections.count > 1 { readingRail }
@@ -398,6 +429,21 @@ struct SimulationView: View {
     var kind: String { schema["kind"].string.lowercased() }
     var values: [String: Double] { Dictionary(parameters.map { ($0.id, $0.value) }, uniquingKeysWith: { first, _ in first }) }
     var valid: Bool { SimulationMath.kinds.contains(kind) && !parameters.isEmpty && parameters.count == schema["parameters"].array.count && Set(parameters.map(\.id)).count == parameters.count }
+    /// A concept map is deliberately static: there are no numeric sliders to parse. The
+    /// backend ships the verified graph nodes/edges so the lab can show the relationship
+    /// instead of mistaking a valid zero-parameter schema for an unsupported one.
+    var staticNodes: [(id: String, title: String)] {
+        schema["static"]["nodes"].array.compactMap { item in
+            let id = item["id"].string, title = item.text("title", fallback: item["id"].string)
+            return id.isEmpty ? nil : (id, title)
+        }
+    }
+    var staticEdges: [(from: String, to: String)] {
+        schema["static"]["edges"].array.compactMap { item in
+            let from = item["from"].string, to = item["to"].string
+            return from.isEmpty || to.isEmpty ? nil : (from, to)
+        }
+    }
     var checkLabel: String {
         switch kind {
         case "fraction": return "Predicted fraction sum (decimal)"
@@ -439,7 +485,13 @@ struct SimulationView: View {
                     }
                     if let result { Text(result).font(.system(size: 12)).foregroundStyle(Palette.forest) }
                     Text("This is a local exploration, not a graded attempt. Changing a slider changes only the plotted mathematics.").font(.system(size: 10)).foregroundStyle(Palette.secondary).lineSpacing(3)
-                } else { Text("This simulation schema is unsupported or has invalid parameter bounds. The lesson is still available; no generated code is executed.").font(.system(size: 12)).foregroundStyle(Palette.secondary) }
+                } else if !staticNodes.isEmpty {
+                    StaticConceptMapView(nodes: staticNodes, edges: staticEdges,
+                                         scope: schema.text("scope", fallback: L10n.t("simulation.conceptMap.scope")))
+                } else {
+                    Text(L10n.t("simulation.unsupported"))
+                        .font(.system(size: 12)).foregroundStyle(Palette.secondary)
+                }
             }
         }
         .spotlight(cornerRadius: 22, tint: Palette.lavenderDeep, intensity: 0.13)
@@ -457,6 +509,46 @@ struct SimulationView: View {
         result = abs(expected - predicted) <= tolerance ? "Your prediction matches the current model." : "The current model gives \(SimulationMath.number(expected)). Check the equation and diagram above."
     }
 }
+/// Verified static fallback for a lesson whose simulation is a concept map rather than a
+/// live mathematical model. Every node and edge comes from the backend graph; nothing is
+/// invented here, and no generated code is executed.
+struct StaticConceptMapView: View {
+    let nodes: [(id: String, title: String)]
+    let edges: [(from: String, to: String)]
+    let scope: String
+    private var titles: [String: String] {
+        Dictionary(nodes.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L10n.t("simulation.conceptMap.title"))
+                .font(.system(size: 15, weight: .semibold))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                ForEach(nodes, id: \.id) { node in
+                    Text(node.title)
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(Palette.sage.opacity(0.55), in: Capsule())
+                        .accessibilityIdentifier("simulation.conceptMap.node." + node.id)
+                }
+            }
+            if !edges.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(edges.indices, id: \.self) { index in
+                        let edge = edges[index]
+                        Text("\(titles[edge.from] ?? edge.from) → \(titles[edge.to] ?? edge.to)")
+                            .font(.system(size: 11)).foregroundStyle(Palette.secondary)
+                    }
+                }
+            }
+            Text(scope).font(.system(size: 10)).foregroundStyle(Palette.tertiary).lineSpacing(3)
+        }
+        .padding(14)
+        .background(Palette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 13))
+    }
+}
+
 struct NativePlot: View {
     let kind: String
     let parameters: [String: Double]
@@ -714,8 +806,11 @@ struct TutorPanel: View {
     var compact = false
     @State private var draft = ""
     @State private var showTeacherProfile = false
-    var provider: String { store.messages.last(where: { $0["role"].string != "user" })?["provider"].string ?? "" }
-    var offline: Bool { provider.isEmpty || provider.lowercased().contains("offline") }
+    /// The chat panel is a teaching surface in its own right: it speaks and listens.
+    /// One pipeline owns both so push-to-talk and conversation cannot open two microphones.
+    @StateObject private var voice = VoiceIO()
+    var provider: String { store.modelStatus["label"].string.isEmpty ? "model-required" : store.modelStatus["label"].string }
+    var offline: Bool { !store.modelStatus["configured"].bool }
 
     /// One-tap prompts for the moves a learner actually asks for. They are ordinary
     /// messages, not a second protocol: the tutor answers them through the same turn,
@@ -752,8 +847,36 @@ struct TutorPanel: View {
                     .buttonStyle(.plain).foregroundStyle(store.speakEnabled ? Palette.forest : Palette.secondary)
                     .help(store.speakEnabled ? "The tutor speaks its replies aloud (VoiceStudio). Click to turn it off." : "Speak the tutor's replies aloud (VoiceStudio)")
                     .accessibilityIdentifier("tutor.speak")
+                    // ASR: push-to-talk. A question lands in the transcript and the tutor
+                    // answers it. In conversation mode the reply is spoken back too, so
+                    // the chat panel is a full spoken teaching surface, not text-only.
+                    Button {
+                        voice.toggle()
+                    } label: {
+                        Image(systemName: voice.listening ? "mic.fill" : "mic")
+                    }
+                    .buttonStyle(.plain).foregroundStyle(voice.listening ? Palette.forest : Palette.secondary)
+                    .help(voice.listening ? "Stop listening" : "Speak your question (on-device recognition)")
+                    .accessibilityIdentifier("tutor.mic")
+                    Button {
+                        voice.toggleConversation()
+                    } label: {
+                        Image(systemName: voice.conversation ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+                    }
+                    .buttonStyle(.plain).foregroundStyle(voice.conversation ? Palette.forest : Palette.secondary)
+                    .help(voice.conversation ? "End the spoken conversation" : "Talk back and forth with the tutor")
+                    .accessibilityIdentifier("tutor.converse")
                 }
-                Tag(text: provider.isEmpty ? "offline · provider not reported" : "Provider: " + provider, color: Palette.sage)
+                if voice.listening || !voice.status.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: voice.listening ? "waveform" : "waveform.slash").font(.system(size: 9))
+                        Text(voice.status.isEmpty ? (voice.conversation ? "Listening — speak, then pause" : "Listening — tap to finish") : voice.status)
+                            .font(.system(size: 9)).lineSpacing(3)
+                        Spacer()
+                    }.foregroundStyle(Palette.secondary)
+                    .accessibilityIdentifier("tutor.voice.status")
+                }
+                Tag(text: offline ? provider : "Provider: " + provider, color: Palette.sage)
                 if !store.teacherStyleProfile.isEmpty {
                     HStack(spacing: 7) {
                         Tag(text: "TEACHER STYLE ACTIVE", color: Palette.lavender)
@@ -789,7 +912,12 @@ struct TutorPanel: View {
                         ForEach(Array(store.messages.enumerated()), id: \.offset) { _, message in
                             VStack(alignment: .leading, spacing: 9) {
                                 HStack(spacing: 6) {
-                                    Text(message["role"].string == "user" ? "YOU" : "GROUNDED TUTOR").font(.system(size: 8, weight: .semibold)).tracking(1.3).foregroundStyle(Palette.secondary)
+                                    Text(message["role"].string == "user" ? "YOU"
+                                         : (message["grounded_offline"].bool
+                                            || message["provider"].string.lowercased().contains("grounded")
+                                            || message["provider"].string.lowercased().contains("offline")
+                                            ? "GROUNDED TUTOR" : "MODEL TUTOR"))
+                                    .font(.system(size: 8, weight: .semibold)).tracking(1.3).foregroundStyle(Palette.secondary)
                                     Spacer()
                                     if message["role"].string != "user" {
                                         // On-device read-aloud; the "robotic" complaint is a
@@ -814,7 +942,8 @@ struct TutorPanel: View {
                                             onEvidence: { state in
                                                 guard !artifactID.isEmpty else { return }
                                                 store.run { await store.recordInteractiveEvidence(artifactID: artifactID, state: state) }
-                                            }
+                                            },
+                                            onAnswer: answerTurn
                                         )
                                     }
                                 }
@@ -855,7 +984,7 @@ struct TutorPanel: View {
                 Button {
                     let text = draft
                     store.run { await store.sendMessage(text); if store.error == nil { draft = "" } }
-                } label: { HStack { Text(store.chatBusy ? "Finding guidance…" : "Ask the tutor"); Spacer(); if store.chatBusy { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.up") } } }.buttonStyle(LuminfestButtonStyle()).disabled(store.chatBusy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.selectedConcept.isEmpty).accessibilityIdentifier("teacher.send")
+                } label: { HStack { Text(store.chatBusy ? "Finding guidance…" : "Ask the tutor"); Spacer(); if store.chatBusy { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.up") } } }.buttonStyle(LuminfestButtonStyle()).disabled(store.chatBusy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("teacher.send")
                 // A failed turn used to be invisible here: `store.error` was only ever drawn
                 // on the Settings page, so the learner saw their message, an empty space and
                 // their own text still sitting in the composer. If a turn cannot answer,
@@ -881,6 +1010,28 @@ struct TutorPanel: View {
         .sheet(isPresented: $showTeacherProfile) {
             TeacherProfileSheet().environmentObject(store)
         }
+        .onAppear {
+            voice.onFinal = { [weak store] text in
+                guard let store else { return }
+                let said = text
+                store.run {
+                    await store.sendMessage(said)
+                    // A spoken exchange must speak its answer back, or talking is a
+                    // one-way microphone. Push-to-talk stays quiet by design.
+                    guard voice.conversation else { return }
+                    let reply = store.messages.last(where: { $0["role"].string != "user" })
+                    let content = reply?.text("content", fallback: reply?.text("message", fallback: "") ?? "") ?? ""
+                    if !content.isEmpty { voice.speakThroughVoiceStudio(content) }
+                }
+            }
+        }
+    }
+
+    /// A picked quiz option is the learner's answer: it becomes the next tutor turn in
+    /// plain words (`Answer: A`), so the quiz continues as a conversation. Evidence is
+    /// still recorded separately by `onEvidence`; this is the conversational half.
+    private func answerTurn(_ value: String) {
+        store.run { await store.sendMessage("Answer: \(value)") }
     }
 
     /// The one-tap prompts. Hidden in the narrow side rail (245 pt) because four chips
@@ -900,7 +1051,7 @@ struct TutorPanel: View {
                     .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
                 }
                 .buttonStyle(.plain).foregroundStyle(Palette.forest)
-                .disabled(store.chatBusy || store.selectedConcept.isEmpty)
+                .disabled(store.chatBusy)
                 .accessibilityIdentifier("tutor.quick.\(action.label)")
             }
             Spacer(minLength: 0)

@@ -48,6 +48,7 @@ import copy
 import hashlib
 import json
 import math
+import re
 import time
 from io import BytesIO
 from pathlib import Path
@@ -82,7 +83,7 @@ TEMPLATE_LAYOUT = {
 }
 
 #: Element kinds. Each has its own payload key below.
-KINDS = ('text', 'image', 'shape', 'formula', 'table')
+KINDS = ('text', 'image', 'shape', 'formula', 'table', 'svg')
 
 #: Shape primitives. ``polyline`` carries ``points`` (a freeform path).
 SHAPES = ('rect', 'roundRect', 'ellipse', 'line', 'arrow', 'triangle', 'polyline')
@@ -327,6 +328,13 @@ def _normalise_element(raw: Any) -> dict[str, Any]:
                      for row in rows],
             'col_widths': table.get('col_widths') if isinstance(table.get('col_widths'), list) else [],
         }
+    if kind == 'svg':
+        svg = elem.get('svg') if isinstance(elem.get('svg'), dict) else {}
+        # Keep the raw markup here; validate_element is where a hostile document is
+        # refused rather than silently repaired. The renderer only ever sees a document
+        # that passed validation (and is sanitized again before it is spliced into SVG).
+        out['svg'] = {'markup': str(svg.get('markup') or ''),
+                      'alt': str(svg.get('alt') or '')[:300]}
     return out
 
 
@@ -454,6 +462,12 @@ def validate_element(elem: dict, *, where: str = 'element') -> list[str]:
             problems.append(f'{where}: a table needs at least one non-empty row.')
         elif any(len(row) != len(rows[0]) for row in rows):
             problems.append(f'{where}: every table row must have the same number of cells.')
+
+    if kind == 'svg':
+        from .harness.svg_sanitize import sanitize_svg
+        svg = elem.get('svg') if isinstance(elem.get('svg'), dict) else {}
+        if not sanitize_svg(svg.get('markup')):
+            problems.append(f'{where}: svg.markup is not a safe, self-contained drawing.')
 
     return problems
 
@@ -850,6 +864,8 @@ def _svg_element(settings, elem: dict) -> str:
         return _svg_image(settings, elem, transform)
     if kind == 'table':
         return _svg_table(elem, transform, stroke)
+    if kind == 'svg':
+        return _svg_vector(elem, x, y, w, h, transform)
     if kind == 'shape':
         shape = elem.get('shape')
         paint = f'fill="{fill or "none"}" stroke="{stroke or "none"}" stroke-width="{stroke_width}"'
@@ -931,6 +947,44 @@ def _svg_table(elem: dict, transform: str, stroke: str | None) -> str:
             out.append(f'<text x="{cx + 6}" y="{cy + row_h / 2 + size / 3}" font-size="{size}" '
                        f'fill="#24312A">{_esc(cell)}</text>')
     return '\n'.join(out)
+
+
+def _svg_vector(elem: dict, x: float, y: float, w: float, h: float,
+                transform: str) -> str:
+    """Embed one validated SVG figure into the slide's own SVG viewport.
+
+    The figure is rebuilt from the allowlist and its outer document wrapper is removed;
+    only the drawing children are nested. A group scales the figure's own viewBox into the
+    element's rectangle, so the same drawing renders at any deck size without distorting
+    the host coordinates. Transform is applied once to the outer group, never per shape.
+    """
+    from .harness.svg_sanitize import sanitize_svg
+    markup = sanitize_svg((elem.get('svg') or {}).get('markup'))
+    if not markup:
+        return ''
+    opening_end = markup.find('>')
+    closing = markup.rfind('</svg>')
+    if opening_end < 0 or closing <= opening_end:
+        return ''
+    opening = markup[:opening_end + 1]
+    inner = markup[opening_end + 1:closing]
+    match = re.search(r'\bviewBox=["\']([^"\']+)["\']', opening)
+    view: list[float] = []
+    for token in (match.group(1).split() if match else []):
+        try:
+            number = float(token)
+        except ValueError:
+            continue
+        if math.isfinite(number):
+            view.append(number)
+    if len(view) != 4 or view[2] <= 0 or view[3] <= 0:
+        return ''
+    minx, miny, vw, vh = view
+    sx, sy = w / vw, h / vh
+    scale = min(sx, sy)
+    dx = x + (w - vw * scale) / 2 - minx * scale
+    dy = y + (h - vh * scale) / 2 - miny * scale
+    return f'<g transform="translate({dx} {dy}) scale({scale})">{inner}</g>'
 
 
 # --------------------------------------------------------------------- .pptx export
@@ -1049,6 +1103,20 @@ def _export_element(settings, slide, elem, Pt, RGBColor, MSO_SHAPE, MSO_CONNECTO
         alt = (elem.get('image') or {}).get('alt') or (elem.get('image') or {}).get('attribution')
         if alt:
             picture._element._nvXxPr.cNvPr.set('descr', str(alt)[:300])
+        return
+
+    if kind == 'svg':
+        # PowerPoint cannot embed raw SVG through python-pptx. Project the sanitized
+        # vector into pixels from the same markup the editable deck keeps, so the .pptx
+        # carries the figure rather than an empty frame.
+        from .deck_svg_raster import rasterize
+        data = rasterize((elem.get('svg') or {}).get('markup') or '')
+        if data:
+            picture = _export_picture(slide, elem, data, Pt)
+            if elem.get('rotation'):
+                picture.rotation = float(elem['rotation'])
+        else:
+            _export_missing_image(slide, elem, Pt, RGBColor)
         return
 
     if kind == 'shape':
@@ -1697,6 +1765,18 @@ def from_presentation(payload: dict, *, owner_id: str = '') -> dict:
             slide['elements'].append(new_text_element(
                 bx, min(by + bh + 8, 492), bw, 44, formula,
                 {'size': max(14, bsize + 1), 'italic': True, 'color': accent}))
+        # A generated figure is the authoritative drawing of this concept. It used to be
+        # dropped here, so the editable deck showed a caption slide with a grey rectangle
+        # where the graph belonged. Keep it as a real element: the slide SVG, the native
+        # editor and the PPTX projection all read the same document.
+        if visual.get('type') == 'generated_figure' and visual.get('svg'):
+            ix, iy, iw, ih = (geometry.get('image') or (140, 120, 680, 360))[:4]
+            svg_el = {
+                'id': _new_id('el'), 'kind': 'svg', 'x': ix, 'y': iy, 'w': iw, 'h': ih,
+                'rotation': 0.0, 'z': 2, 'style': dict(DEFAULT_TEXT_STYLE),
+                'svg': {'markup': visual['svg'],
+                        'alt': str(visual.get('note') or source.get('title') or '')[:300]}}
+            slide['elements'].append(_normalise_element(svg_el))
         if visual.get('sha256'):
             if 'image' not in geometry:
                 # A layout with no picture slot would have it land on the title. Say so in

@@ -289,9 +289,19 @@ struct EmbeddedLessonWebView: NSViewRepresentable {
         // refused and opened in the browser instead, so the embed cannot become a browser.
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard let host = navigationAction.request.url?.host?.lowercased(),
-                  MediaEmbed.hosts.contains(host), navigationAction.request.url?.scheme?.lowercased() == "https" else {
-                if let url = navigationAction.request.url { NSWorkspace.shared.open(url) }
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.cancel); return
+            }
+            // Visuals render TikZ and other figures into an `about:srcdoc` iframe.
+            // It is local to this WebView, not a link to another app.
+            if url.scheme?.lowercased() == "about" {
+                decisionHandler(.allow); return
+            }
+            guard let host = url.host?.lowercased(), MediaEmbed.hosts.contains(host),
+                  url.scheme?.lowercased() == "https" else {
+                if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    NSWorkspace.shared.open(url)
+                }
                 decisionHandler(.cancel); return
             }
             decisionHandler(.allow)
@@ -308,6 +318,7 @@ struct NarratedDeckView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var index = 0
+    @State private var showEditor = false
     private var deck: JSON { store.deckData }
     private var slides: [JSON] { deck["slides"].array }
     private var method: JSON { deck["method"] }
@@ -320,6 +331,12 @@ struct NarratedDeckView: View {
                 }
                 Spacer()
                 if !slides.isEmpty {
+                    // The narrated view is a playback surface, not the document. The
+                    // editable PPTX underneath has the image and font controls; the
+                    // old UI offered no way in from here.
+                    Button { showEditor = true } label: { Label("Edit slides", systemImage: "slider.horizontal.3") }
+                        .buttonStyle(LuminfestButtonStyle(primary: false))
+                        .accessibilityIdentifier("deck.edit")
                     Button { saveHTML() } label: { Label("Export HTML", systemImage: "square.and.arrow.up") }
                         .buttonStyle(LuminfestButtonStyle(primary: false)).accessibilityIdentifier("deck.export")
                 }
@@ -343,7 +360,9 @@ struct NarratedDeckView: View {
                     Spacer()
                     Button("Next") { index = min(slides.count - 1, index + 1) }.keyboardShortcut(.rightArrow, modifiers: []).disabled(index >= slides.count - 1)
                 }
-                Text("Timing is the narration estimate plus a 0.6s pad, accumulated audio-first. The script and timeline are data you can edit; the HTML export is self-contained and opens offline.")
+                Text("Timing is the narration estimate plus a 0.6s pad, accumulated audio-first. "
+                     + "This is a playback preview: press Edit slides for the PPTX document, where "
+                     + "pictures, fonts and layout are editable. The HTML export is self-contained.")
                     .font(.system(size: 10)).foregroundStyle(Palette.secondary)
                 if !method["assembly"].string.isEmpty {
                     Text(method["assembly"].string).font(.system(size: 9)).foregroundStyle(Palette.tertiary)
@@ -351,6 +370,10 @@ struct NarratedDeckView: View {
             }
         }
         .padding(28).frame(minWidth: 780, minHeight: 640).background(Palette.background)
+        .sheet(isPresented: $showEditor) {
+            DeckEditorView(deckID: store.selectedConcept, store: store)
+                .frame(minWidth: 900, minHeight: 620)
+        }
     }
 
     private func slideView(_ slide: JSON) -> some View {

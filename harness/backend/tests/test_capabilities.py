@@ -8,6 +8,8 @@ surface, including the store-agnostic grant path and the adoption seam other rou
 will use.
 """
 
+from dataclasses import replace
+
 import pytest
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -17,6 +19,7 @@ from app.config import Settings
 from app.db import QuotaPolicy, Token, User, UserPreference, make_database, now_ts
 from app.main import create_app
 from app.security import HASHER, issue_token
+from app.user_scope import unscoped
 from sqlalchemy import select
 
 #: The capabilities the matrix pays for, and the ones it does not. Pinned so a new
@@ -136,7 +139,8 @@ def test_expired_entitlement_stops_resolving(settings, tmp_path, monkeypatch):
     monkeypatch.setenv('HARNESS_DATA_DIR', str(tmp_path))
     engine, factory = make_database(settings)
     from app.db import Base
-    Base.metadata.create_all(engine)
+    with unscoped('test schema setup'):
+        Base.metadata.create_all(engine)
     with factory() as db:
         user = User(name='lapsed', email='lapsed@example.test',
                     password_hash=HASHER.hash('long-secret-password'))
@@ -422,7 +426,8 @@ def test_the_adoption_seam_other_routes_will_use(settings, tmp_path):
     """
     from app.db import Base
     engine, factory = make_database(settings)
-    Base.metadata.create_all(engine)
+    with unscoped('test schema setup'):
+        Base.metadata.create_all(engine)
     app = FastAPI()
     app.state.settings, app.state.factory = settings, factory
 
@@ -472,7 +477,8 @@ def test_require_capability_refuses_a_degraded_provider(tmp_path, monkeypatch):
     settings = Settings.from_env()
     from app.db import Base
     engine, factory = make_database(settings)
-    Base.metadata.create_all(engine)
+    with unscoped('test schema setup'):
+        Base.metadata.create_all(engine)
     app = FastAPI()
     app.state.settings, app.state.factory = settings, factory
 
@@ -498,3 +504,36 @@ def test_require_capability_refuses_a_degraded_provider(tmp_path, monkeypatch):
         refused = client.get('/gated', headers=headers)
         assert refused.status_code == 503
         assert 'HARNESS_MEDIA_ENABLED' in refused.json()['detail']
+
+
+# ------------------------------------------------- the first real route wiring
+#
+# A dependency that is only exercised by a synthetic FastAPI app is a promise, not
+# an enforcement point. The network image fetch costs money and is the first paid
+# route wired to the matrix: without entitlement it must return the matrix's own
+# 402 reason, and the closed-beta cohort must still be able to cross the same gate.
+
+
+def test_image_fetch_is_gated_by_the_capability_matrix(settings):
+    with TestClient(create_app(settings)) as client:
+        headers = account(client)
+        refused = client.post('/api/v1/images/fetch', headers=headers,
+                              json={'query': 'cell division'})
+        assert refused.status_code == 402, refused.text
+        assert 'Luminest Plus' in refused.json()['detail']
+
+
+def test_alpha_free_cohort_crosses_the_same_gate(monkeypatch, settings):
+    from app.harness import media
+
+    def offline(*_args, **_kwargs):
+        return {'query': 'cell division', 'candidates': [], 'providers': [],
+                'notes': ['offline stub']}
+
+    monkeypatch.setattr(media, 'search', offline)
+    beta = replace(settings, media_enabled=True, alpha_free=True)
+    with TestClient(create_app(beta)) as client:
+        headers = account(client)
+        allowed = client.post('/api/v1/images/fetch', headers=headers,
+                              json={'query': 'cell division'})
+        assert allowed.status_code != 402, allowed.text

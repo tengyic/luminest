@@ -47,25 +47,33 @@ has been exhaustively modelled.
 ## 2. Tenant isolation — what is structurally enforced
 
 `backend/app/user_scope.py` turns "remember to filter by `user_id`" into a runtime
-constraint. It installs a `do_orm_execute` event listener on SQLAlchemy's `Session` class
-when the module is first imported, so every session in the API, scripts and tests runs
-under the same rule (`user_scope.py:42-46`, `:214-221`).
+constraint. It installs three listeners when the module is first imported:
+`do_orm_execute` on `Session` (selects, ORM-enabled DML and `text()` through a session),
+`before_flush` on `Session` (ORM object writes, which bypass `do_orm_execute`), and
+`before_cursor_execute` on application engines from `make_database` (DDL). Every API,
+script and test session therefore runs under the same rule.
 
-- Every ORM `SELECT` that reads a table in the reviewed `USER_SCOPED_TABLES` list must carry
-  a `user_id` predicate or a primary-key predicate, otherwise the query raises
-  `UnsafeQueryError` (`user_scope.py:67-96`, `:168-208`). The list is a decision, not a
-  pattern: it includes the v13 learner-owned tables `interactive_artifacts`,
-  `interactive_evidence`, `learner_concept_facets`, `learner_concept_edges` and
-  `concept_evidence_ledger`, alongside sessions, attempts, messages, projects and grades.
-- Deliberate allowances, each reasoned in the module docstring (`user_scope.py:26-40`):
+- The guard surface is **derived from ORM metadata**: any mapped table with a `NOT NULL`
+  `user_id` is protected automatically, plus a reviewed historical list. A new learner-owned
+  table defaults to guarded; forgetting to register it no longer recreates the leak.
+  The two tables that used to fall through the manual list (`playground_runs`,
+  `procedure_runs`) are now covered.
+- Every ORM `SELECT` that reads a guarded table must carry a `user_id` predicate or a
+  primary-key predicate, otherwise the query raises `UnsafeQueryError`. Every `INSERT`
+  must carry a non-null `user_id`; `UPDATE`/`DELETE` need a `user_id` or primary-key
+  predicate. Raw `text()` through a session and DDL on an application engine require
+  an audited reason because their predicates cannot be verified structurally.
+- Deliberate allowances, each reasoned in the module docstring:
   - **Primary-key lookups** (e.g. `db.get(Token, digest)`) need no `user_id` predicate —
     the digest/UUID is unguessable.
-  - **`unscoped(reason)`** is an audited escape hatch for cross-user reads by design. It
-    requires a non-empty reason, logs a warning and appends `(epoch, reason, tables)` to a
-    process-local `deque` (`user_scope.py:111-149`). Reviewers can enumerate every place
-    that deliberately reads across users.
-  - **Non-ORM statements (`text()`), DDL/migrations and writes are not inspected.** This is
-    a read guard; writes are bounded by foreign keys and by code review.
+  - **`unscoped(reason)`** is an audited escape hatch for operations that are cross-user
+    by design (global calibration, credential lookup by digest, schema bootstrap). It
+    requires a non-empty reason, logs it and appends `(epoch, reason, tables)` to a
+    process-local `deque`. Reviewers can enumerate every place that deliberately crosses
+    the tenant boundary.
+  - **`for_user(user_id)`** is an optional stricter context: when present, every written
+    `user_id` must equal the resolved principal. Routes that opt in get identity binding;
+    the structural rule (a `user_id` must exist at all) applies everywhere.
 - A 500 on an unscoped query is the guard working, not a flaky database. The fix is a
   `user_id` predicate or an explicit, reviewed `unscoped()` call — never a suppression of
   the guard.
@@ -77,11 +85,12 @@ under the same rule (`user_scope.py:42-46`, `:214-221`).
 
 These are real boundaries of the claim, not footnotes:
 
-- Raw SQL (`text()`), DDL, migrations and all writes are outside the ORM read guard. Their
-  correctness (including `user_id` columns on new tables) depends on schema discipline and
-  review. The v13 migration states the tenancy rule explicitly: every learner-owned table
-  gets `NOT NULL user_id ... ON DELETE CASCADE` **and** an entry in `USER_SCOPED_TABLES` in
-  the same change (`backend/migrations/012_2_0_substrate.sql:14-16`).
+- Raw SQL executed directly on a `Connection` (bypassing `Session`) is not parsed; no
+  application write path does this. Operator migration/backup engines are also outside
+  the guard by design: schema migration is an administrative action. The v13 migration
+  still states the tenancy rule explicitly — every learner-owned table gets
+  `NOT NULL user_id ... ON DELETE CASCADE` (`backend/migrations/012_2_0_substrate.sql:14-16`);
+  the guard now derives its coverage from that shape instead of relying on a manual entry.
 - `unscoped()` is only as safe as its reviewers. The reason string is mandatory and logged,
   but the cross-user reads themselves are permitted by design.
 - Admin surfaces use per-route checks, not the tenant guard: `require_admin` allows roles

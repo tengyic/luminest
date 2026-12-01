@@ -25,7 +25,7 @@ import re
 from fastapi import Depends, APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from . import courses, curriculum
+from . import capabilities, courses, curriculum
 from .db import Token, User, now_ts
 from .harness import media
 from .security import digest, rate_limit, resolve_account, require_principal
@@ -127,8 +127,13 @@ def paste_image(payload: PasteImageInput, request: Request):
 
 
 @router.post('/api/v1/images/fetch')
-def fetch_images(payload: FetchInput, request: Request):
+def fetch_images(payload: FetchInput, request: Request,
+                 _capability=Depends(capabilities.require_capability('images'))):
     """Search the open image providers, clear the licence gate, download and cache.
+
+    This is the first paid/limited route wired to the capability matrix rather than
+    only advertising it: an unentitled caller gets the matrix's own 402 reason, and
+    a closed-beta cohort (``HARNESS_ALPHA_FREE=1``) keeps working without a receipt.
 
     The response carries the cached assets *and* the rejections, so a search that returns
     nothing is an argued result rather than a black box: the caller sees how many candidates

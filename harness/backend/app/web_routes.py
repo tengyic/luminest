@@ -48,6 +48,15 @@ from .security import digest, has_bearer, rate_limit, resolve_account, signing_s
 
 router = APIRouter(dependencies=[Depends(require_optional_principal("web", 240))])
 
+#: A one-time reset link carries its credential in the query string. That is a
+#: credential to the HTTP boundary but *not* a bearer token, so the web router's
+#: optional-principal resolver cannot mark it resolved and the boundary would
+#: 401 the page. The page itself serves no account data and never interpolates
+#: the token into HTML; it only hands the token to the POST reset endpoint.
+#: Giving it a separate router with no resolver makes that exception explicit
+#: and keeps it in ``security.PUBLIC_ROUTES`` for the exact-list test.
+public_router = APIRouter()
+
 #: The static workbench, resolved through :mod:`app.resources` so the frozen bundle finds
 #: ``_internal/web`` rather than looking one directory above it and serving 404s.
 WEB_DIR = resource_dir('web')
@@ -263,6 +272,60 @@ def workbench_asset(asset_path: str):
     if media is None:
         raise HTTPException(415, 'Unsupported asset type')
     return FileResponse(target, media_type=media)
+
+
+@public_router.get('/reset-password', response_class=HTMLResponse, include_in_schema=False)
+def reset_password_page():
+    """The page a one-time reset link points at.
+
+    The API already mints ``/reset-password?token=...`` links, but before this page
+    existed the link landed on a 404. That left a learner with a valid credential
+    and no way to spend it, which is worse than not sending the link at all. The
+    token is read from the URL in the browser and never interpolated into the HTML,
+    so a crafted query string cannot inject markup here.
+    """
+    return HTMLResponse("""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reset password · Luminest</title>
+<style>
+:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;
+font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f3f6f1;color:#1d2b22}
+.card{width:min(440px,calc(100% - 40px));background:white;border-radius:18px;padding:32px;
+box-shadow:0 18px 60px rgba(25,50,35,.12)}h1{font-size:26px;margin:0 0 8px}p{color:#5d6b61;margin:0 0 22px}
+label{display:block;font-size:12px;font-weight:700;margin:14px 0 6px}input{width:100%;box-sizing:border-box;
+padding:12px;border:1px solid #cdd8cf;border-radius:9px;font:inherit}button{margin-top:18px;width:100%;
+padding:12px;border:0;border-radius:9px;background:#2c6047;color:white;font-weight:700;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}.msg{margin-top:16px;padding:12px;border-radius:9px;background:#eef5ef}
+.error{background:#fdeeee;color:#8c2f2f}.ok{background:#eaf6ee;color:#24563a}
+small{display:block;margin-top:18px;color:#728078}
+</style></head><body><main class="card">
+<h1>Choose a new password</h1>
+<p>Use at least 10 characters. The link works once and expires in an hour.</p>
+<form id="f"><label for="p">New password</label>
+<input id="p" type="password" minlength="10" maxlength="128" autocomplete="new-password" required>
+<label for="c">Confirm password</label>
+<input id="c" type="password" minlength="10" maxlength="128" autocomplete="new-password" required>
+<button type="submit">Set new password</button></form><div id="m" role="status"></div>
+<small>After this succeeds, return to the Luminest app and choose <b>Sign in</b>.</small>
+</main><script>
+const f=document.getElementById('f'),m=document.getElementById('m');
+const token=new URLSearchParams(location.search).get('token')||'';
+function say(text,ok){m.textContent=text;m.className='msg '+(ok?'ok':'error')}
+if(!token){say('This reset link is missing its token. Request a new one. ',false);f.querySelector('button').disabled=true}
+f.addEventListener('submit',async e=>{e.preventDefault();
+ const p=document.getElementById('p').value,c=document.getElementById('c').value;
+ if(p!==c){say('The two passwords do not match.',false);return}
+ say('Saving…',true);
+ try{const r=await fetch('/api/v1/auth/reset-password',{method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({token,password:p})});
+  const d=await r.json();
+  if(!r.ok){say(d.detail||'The reset link was refused.',false);return}
+  say('Password updated. Return to Luminest and sign in.',true);f.reset();
+ }catch(err){say('Could not reach the server: '+err.message,false)}
+});
+</script></body></html>""")
 
 
 # ------------------------------------------------------------ sim endpoints

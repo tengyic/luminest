@@ -30,7 +30,7 @@ import re
 from typing import Any
 
 VISUAL_TYPES: tuple[str, ...] = (
-    'mafs', 'plotly', 'jsxgraph', 'mathbox', 'molecule', 'desmos', 'tikz', 'tex',
+    'mafs', 'plotly', 'jsxgraph', 'mathbox', 'molecule', 'desmos', 'tikz', 'tex', 'svg',
 )
 
 # These are statements about the JavaScript bundle that actually ships, not intent.
@@ -117,6 +117,18 @@ CATALOG: dict[str, dict[str, Any]] = {
         'requirement': ('Rendered from one LaTeX expression by the client LaTeX engine '
                         '(KaTeX on the web host). The native host needs a LaTeX renderer '
                         'wired into the visual pipeline before it can paint this node.'),
+    },
+    'svg': {
+        'status': 'available', 'provider': 'bundled', 'requires': '',
+        'label': 'SVG diagram',
+        'purpose': ('arbitrary vector diagrams, flowcharts and mathematical figures drawn '
+                    'from a strict allowlist of SVG elements'),
+        'renderer': 'Native SVG (sanitized on the server)',
+        'defaultSize': [560, 400],
+        'specKeys': ['markup'],
+        'requirement': ('The markup is rebuilt from an allowlist on the server: no scripts, '
+                        'event handlers, foreignObject, image, external references or '
+                        'remote paint servers survive. A refused document is not stored.'),
     },
 }
 
@@ -329,6 +341,11 @@ SPEC_SHAPES = {
                '"viewport": {"bounds": {"left": -5, "right": 5, "bottom": -8, '
                '"top": 8}}}; expressions are LaTeX strings (at most 24), never HTML; '
                'viewport.bounds is optional and all four numbers are required if used'),
+    'svg': ('{"markup": "<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 400 300\'>'
+            '...drawing elements...</svg>"}. Use only shapes (rect, circle, ellipse, line, '
+            'polyline, polygon, path), groups, text and local gradients/markers. No script, '
+            'on* handler, foreignObject, image, href, style attribute or url() other than a '
+            'local url(#id) paint server. Include a viewBox so the figure scales to the node.'),
 }
 
 
@@ -668,6 +685,16 @@ def _clean_tex(spec: dict) -> dict | None:
     return {'latex': latex, 'display': bool(spec.get('display', True))}
 
 
+def _clean_svg(spec: dict) -> dict | None:
+    from .svg_sanitize import sanitize_svg
+    if not _only_keys(spec, ('markup',)):
+        return None
+    markup = sanitize_svg(spec.get('markup'))
+    if not markup:
+        return None
+    return {'markup': markup}
+
+
 _CLEANERS = {
     'mafs': _clean_mafs,
     'plotly': _clean_plotly,
@@ -677,6 +704,7 @@ _CLEANERS = {
     'desmos': _clean_desmos,
     'tikz': _clean_tikz,
     'tex': _clean_tex,
+    'svg': _clean_svg,
 }
 
 

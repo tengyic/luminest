@@ -11,6 +11,25 @@ LEARN = 0.12
 #: Mastery at or above which a concept counts as known. Shared by prerequisite gating
 #: and by the "skip what is already known" rule below, so the two cannot drift apart.
 MASTERY_THRESHOLD = 0.6
+
+
+class Recommendation(tuple):
+    """A tuple-compatible selection with a learner-facing reason beside the audit one.
+
+    Existing callers unpack ``question, reason``; the detailed reason remains the
+    second slot so audit output and tests keep the same meaning. Clients that show
+    *why this item* read ``learner_reason`` instead: the old string named BKT,
+    empirical-Bayes offsets and ``low_data``, which belongs in a technical
+    disclosure, not on a learner's "next step" card.
+    """
+
+    def __new__(cls, question, reason, learner_reason, reason_key):
+        obj = super().__new__(cls, (question, reason))
+        obj.question = question
+        obj.reason = reason
+        obj.learner_reason = learner_reason
+        obj.reason_key = reason_key
+        return obj
 _adapter = None
 _adapter_error = None
 
@@ -34,6 +53,20 @@ def adapter():
 
 
 def predict(state: dict, item: dict) -> dict:
+    """Predict through the active strategy.
+
+    The adapter (``HARNESS_ADAPTATION``) keeps its precedence: it is a separately
+    domain-gated external model and was here before strategies existed. The
+    strategy layer chooses among the *built-in* science implementations.
+    """
+    module = adapter()
+    if module:
+        return module.predict(state, item)
+    from . import strategies
+    return strategies.active().predict(state, item)
+
+
+def _builtin_predict(state: dict, item: dict) -> dict:
     module = adapter()
     if module:
         return module.predict(state, item)
@@ -72,6 +105,15 @@ def _mastery_update(state: dict, correct: bool) -> dict:
 
 
 def update(state: dict, correct: bool, elapsed: float, now: float) -> dict:
+    """Apply one review through the active strategy. See :func:`predict`."""
+    module = adapter()
+    if module:
+        return module.update(state, correct, elapsed, now)
+    from . import strategies
+    return strategies.active().update(state, correct, elapsed, now)
+
+
+def _builtin_update(state: dict, correct: bool, elapsed: float, now: float) -> dict:
     module = adapter()
     if module:
         return module.update(state, correct, elapsed, now)
@@ -250,6 +292,12 @@ def diagnose(question, correct, option_id, response_confidence=None):
 
 
 def recommend(states: dict, questions: list, mode: str, calibration=None, target=0.7):
+    """Pick the next item through the active strategy. See :func:`predict`."""
+    from . import strategies
+    return strategies.active().recommend(states, questions, mode, calibration, target)
+
+
+def _builtin_recommend(states: dict, questions: list, mode: str, calibration=None, target=0.7):
     """Pick the next item, and say why.
 
     The ordering below is the whole adaptive policy for practice and review. Its first
@@ -290,44 +338,63 @@ def recommend(states: dict, questions: list, mode: str, calibration=None, target
     selected = min(questions, key=priority)
     state = states.get(selected['concept_id'], {})
     if mode == 'diagnostic':
-        return selected, 'Coverage-constrained diagnostic: one check per concept, ordered by heuristic uncertainty, prerequisite dependencies and downstream information value; not a certainty or a validated information-gain estimate. Report response confidence.'
+        technical = ('Coverage-constrained diagnostic: one check per concept, ordered by heuristic '
+                     'uncertainty, prerequisite dependencies and downstream information value; '
+                     'not a certainty or a validated information-gain estimate. Report response confidence.')
+        learner = 'We will check one idea you have not confirmed yet, then choose what comes next from what you actually answer.'
+        return Recommendation(selected, technical, learner, 'recommendation.diagnostic')
     prediction = item_probability(state, selected, calibration)
     reason = (f"Predicted P(correct)={prediction['p_correct']:.2f}; target={target:.2f} is a configurable practice hypothesis, not a scientific optimum. "
               f"BKT response prior plus monotonic empirical-Bayes item logit offset from {prediction['sample_count']} actual responses ({prediction['calibration_status']}); prerequisite evidence constrains selection.")
     # Say which rule decided, so "why this question" is answerable from the payload alone.
     selected_mastery = state.get('mastery', PRIOR)
+    learner = 'This idea is next because it builds on what you have already shown and still needs a little evidence.'
+    reason_key = 'recommendation.practice'
     if selected_mastery >= MASTERY_THRESHOLD:
         known = {q['concept_id'] for q in questions
                  if states.get(q['concept_id'], {}).get('mastery', PRIOR) >= MASTERY_THRESHOLD}
         if len(known) >= len({q['concept_id'] for q in questions}):
             reason += (f' Every available concept is at or above mastery {MASTERY_THRESHOLD:.2f}, '
                        'so this is the one whose recall is weakest rather than new material.')
+            learner = 'You already know everything available here, so this is a quick refresher of the idea most likely to need one.'
+            reason_key = 'recommendation.refresh'
         else:
             reason += (' Revisited despite mastery ' f'{selected_mastery:.2f} because its recall '
                        'has decayed furthest; new concepts are preferred while any remain.')
+            learner = 'We are revisiting a familiar idea whose recall may have faded before moving on to something new.'
+            reason_key = 'recommendation.revisit'
     else:
         skipped = sum(1 for q in questions
                       if states.get(q['concept_id'], {}).get('mastery', PRIOR) >= MASTERY_THRESHOLD)
         if skipped:
             reason += (f' Advanced past {skipped} candidate item(s) at or above mastery '
                        f'{MASTERY_THRESHOLD:.2f}: known content is skipped, not re-drilled.')
+            learner = 'We are skipping ideas you have already shown you know and focusing on one that still needs evidence.'
+            reason_key = 'recommendation.skip_known'
     if state.get('next_check'):
         reason += ' Fresh variant cross-check for tentative ' + state['next_check']['category'] + ': ' + state['next_check']['next_action']
+        learner = 'This is a fresh cross-check for a point that was still tentative.'
+        reason_key = 'recommendation.crosscheck'
     if mode == 'review':
         reason += ' Selected only from due concepts.'
-    return selected, reason
+        learner = 'This comes only from ideas scheduled for review.'
+        reason_key = 'recommendation.review'
+    return Recommendation(selected, reason, learner, reason_key)
 
 
 def model_status():
+    from . import strategies
+    strategy_info = strategies.describe()
     module = adapter()
     if module:
         meta = module.MODEL_METADATA
         return {'name': meta.get('name', 'Domain-gated adaptation'), 'trained': bool(meta.get('trained', False)),
-                'domain': meta['domain'], 'commercial_ready': False}
+                'domain': meta['domain'], 'commercial_ready': False, 'strategy': strategy_info}
     if memory.enabled():
         w = memory.WEIGHTS_PROVENANCE
         return {'name': f'FSRS-6 DSR memory model (upstream defaults {w["tag"]}) + heuristic BKT mastery',
                 'trained': False, 'domain': 'mathematics; memory model is principled, mastery prior is not calibrated',
-                'commercial_ready': False}
+                'commercial_ready': False, 'strategy': strategy_info}
     return {'name': 'Heuristic BKT + Leitner-style recall fallback' + (' (optional model rejected)' if _adapter_error else ''),
-            'trained': False, 'domain': 'mathematics; heuristic, not calibrated', 'commercial_ready': False}
+            'trained': False, 'domain': 'mathematics; heuristic, not calibrated', 'commercial_ready': False,
+            'strategy': strategy_info}

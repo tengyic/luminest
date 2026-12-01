@@ -46,7 +46,7 @@ class _Client:
     body: dict = {}
 
     def __init__(self, *args, **kwargs):
-        pass
+        _Client.sent['client_timeout'] = kwargs.get('timeout')
 
     def __enter__(self):
         return self
@@ -55,7 +55,7 @@ class _Client:
         return False
 
     def post(self, url, json=None, headers=None):
-        _Client.sent = {'url': url, 'payload': json, 'headers': headers}
+        _Client.sent.update({'url': url, 'payload': json, 'headers': headers})
         return _Response(_Client.body)
 
 
@@ -67,6 +67,22 @@ def _install(monkeypatch, *, content, finish_reason='stop', usage=None):
     _Client.sent = {}
     monkeypatch.setattr(provider.httpx, 'Client', _Client)
     monkeypatch.setattr(provider, 'available', lambda settings: True)
+
+
+def test_a_caller_can_bound_one_call_below_the_long_agentic_timeout(monkeypatch):
+    """A synchronous compile must not inherit the tutor's 240 s agentic timeout.
+
+    The lecture is one request from the app: a stalled model would otherwise hold the
+    compile screen until the client gives up. A caller with a bounded budget passes a
+    shorter timeout and the transport uses it for that call only.
+    """
+    _install(monkeypatch, content='an answer')
+    provider.chat(_settings(provider_timeout=240.0),
+                  [{'role': 'user', 'content': 'compile'}], timeout=120.0)
+    assert _Client.sent.get('client_timeout') == 120.0
+    provider.chat(_settings(provider_timeout=240.0),
+                  [{'role': 'user', 'content': 'compile'}])
+    assert _Client.sent.get('client_timeout') == 240.0
 
 
 def test_reasoning_off_tells_the_endpoint_not_to_spend_the_budget_on_its_trace(monkeypatch):
@@ -164,3 +180,23 @@ def test_openai_provider_base_url_is_untouched_by_ollama_logic(monkeypatch, tmp_
                          data_dir=tmp_path)
     provider.chat_tools(settings, [{'role': 'user', 'content': 'hi'}], tools=[])
     assert _Client.sent['url'] == 'https://api.deepseek.com/v1/chat/completions'
+
+
+def test_tool_calls_can_opt_out_of_the_hidden_reasoning_trace(monkeypatch, tmp_path):
+    """A learner turn must not pay for a trace it never displays."""
+    _install(monkeypatch, content='ok')
+    settings = _settings(provider='openai', provider_url='https://api.deepseek.com/v1',
+                         data_dir=tmp_path)
+    provider.chat_tools(settings, [{'role': 'user', 'content': 'hi'}], tools=[],
+                        reasoning='off')
+    assert _Client.sent['payload']['reasoning_effort'] == 'none'
+
+
+def test_ollama_tool_calls_are_not_given_the_openai_reasoning_flag(monkeypatch, tmp_path):
+    """The flag belongs to the chat/completions wire, not Ollama's options body."""
+    _install(monkeypatch, content='ok')
+    settings = _settings(provider='ollama', provider_url='http://host:11434',
+                         data_dir=tmp_path)
+    provider.chat_tools(settings, [{'role': 'user', 'content': 'hi'}], tools=[],
+                        reasoning='off')
+    assert 'reasoning_effort' not in _Client.sent['payload']

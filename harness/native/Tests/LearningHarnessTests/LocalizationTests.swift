@@ -47,6 +47,40 @@ final class LocalizationTests: XCTestCase {
                       "keys present in zh-Hans but missing in en.lproj: \(missingInEnglish)")
     }
 
+    /// The tested screens must resolve their own copy from both tables. A key that is
+    /// present only in English would make a Chinese switch look successful while the
+    /// page headings and primary buttons stay English.
+    func testTestedScreensHaveBilingualCopy() {
+        let keys = ["brand.name", "shell.header.space", "sidebar.learn",
+                    "page.eyebrow.today", "page.subtitle.today",
+                    "page.eyebrow.studio", "page.subtitle.studio",
+                    "today.nextStep", "today.accuracy", "today.empty.title",
+                    "question.title", "question.details", "question.promptZh",
+                    "question.submit", "studio.actions.more", "studio.empty.ready",
+                    "simulation.conceptMap.title", "simulation.unsupported"]
+        for language in [AppLanguage.english, .simplifiedChinese] {
+            let table = Localization.table(for: language)
+            for key in keys {
+                XCTAssertNotNil(table[key], "\(language.rawValue) is missing \(key)")
+            }
+        }
+    }
+
+    /// Page chrome is computed from the language key rather than an English switch, so
+    /// the reported eyebrow/subtitle drift cannot come back.
+    @MainActor
+    func testPageChromeFollowsTheSelectedLanguage() {
+        let store = Localization.shared
+        let original = store.language
+        defer { store.set(original) }
+        store.set(.simplifiedChinese)
+        let chinese = Page.today.eyebrow
+        let chineseSubtitle = Page.studio.subtitle
+        store.set(.english)
+        XCTAssertNotEqual(chinese, Page.today.eyebrow)
+        XCTAssertNotEqual(chineseSubtitle, Page.studio.subtitle)
+    }
+
     func testNoBlankTranslations() {
         for language in [AppLanguage.english, .simplifiedChinese] {
             let table = Localization.table(for: language)

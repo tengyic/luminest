@@ -14,12 +14,14 @@ mutation path (server-assigned ids, versioned writes).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from . import model_config
 from .harness import provider
 from .harness import board as boards
 from .harness import media, video, video_search
@@ -32,6 +34,12 @@ MAX_SEGMENTS = 18
 CACHE_SECONDS = 7 * 24 * 3600
 MAX_NARRATION_CHARS = 6000
 MAX_SOURCE_CHARS = 9000
+#: A compile is one synchronous request from the app, not a streamed tutor turn. The
+#: global provider timeout is deliberately long (the agentic tutor needs minutes); using
+#: it here let a stalled model hold the lecture screen until the client gave up. A real
+#: compile is ~51 s, so 120 s leaves headroom and still falls back to the deterministic
+#: storyboard well inside the client's budget.
+COMPILE_TIMEOUT_SECONDS = 120.0
 
 
 def _safe_concept(value: str) -> str:
@@ -51,6 +59,36 @@ def _read_cache(settings, concept_id: str, minutes: int) -> dict[str, Any] | Non
         return payload if isinstance(payload, dict) and payload.get('segments') else None
     except (OSError, ValueError):
         return None
+
+
+def _model_signature(settings) -> str:
+    """Which model produced (or was asked to produce) a cached storyboard.
+
+    A fallback compiled while the key was empty or out of credit used to stay on disk
+    for seven days. Configuring a model in Settings then appeared to do nothing: every
+    page still showed the canned "The destination" storyboard. The signature makes a
+    model change visible to the cache; a failed recompile is retried on a ten-minute
+    backoff so a dead key cannot turn every page into a two-minute model call.
+    """
+    cfg = model_config.effective(settings)
+    if not cfg.provider or cfg.provider == 'offline':
+        return 'model-required'
+    # A rotated key is a new model from the learner's point of view. Only a short
+    # fingerprint is stored: the key itself never enters a cache on disk.
+    key_marker = hashlib.sha256(cfg.provider_key.encode('utf-8')).hexdigest()[:8]
+    return '|'.join((cfg.provider, cfg.provider_url, cfg.provider_model, key_marker))
+
+
+def _may_recompile(cached: Mapping[str, Any], settings) -> bool:
+    if cached.get('source') != 'deterministic-fallback':
+        return False
+    if not provider.available(settings):
+        return False
+    if cached.get('model_signature') != _model_signature(settings):
+        # A newly entered model or rotated key deserves one immediate attempt; the
+        # old fallback's cooldown belongs to the old configuration.
+        return True
+    return float(cached.get('retry_after') or 0) <= time.time()
 
 
 def _write_cache(settings, concept_id: str, minutes: int, payload: Mapping[str, Any]) -> None:
@@ -380,24 +418,34 @@ def compile_lecture(settings, concept: Mapping[str, Any],
     minutes = max(5, min(90, int(minutes or DEFAULT_MINUTES)))
     concept_id = str(concept.get('id') or concept.get('concept_id') or '')
     cached = _read_cache(settings, concept_id, minutes)
-    if cached:
+    if cached and not _may_recompile(cached, settings):
         return cached
 
+    usage: dict[str, Any] = {}
     try:
         text = provider.chat(
             settings, _prompt(concept, lesson, minutes),
             max_tokens=12000, temperature=0.4, reasoning='off',
-            max_reply_chars=240_000,
+            max_reply_chars=240_000, timeout=COMPILE_TIMEOUT_SECONDS,
+            usage_out=usage,
         )
         raw = _parse_json(text or '')
         normalised = _normalise(raw, concept, lesson, minutes) if raw else None
     except Exception:  # noqa: BLE001 - a bad model turn must not break the lecture
         normalised = None
+    signature = _model_signature(settings)
     if normalised:
+        normalised['model_signature'] = signature
         _write_cache(settings, concept_id, minutes, normalised)
         return normalised
 
     fallback = _fallback(concept, lesson, minutes)
+    fallback['model_signature'] = signature
+    # The canned storyboard is a declared fallback. Carrying the provider's own reason
+    # (an empty key, a 402, a timeout) lets the client say why the lecture is not being
+    # written by the configured model instead of presenting it as the real lesson.
+    fallback['model_reason'] = str(usage.get('error_detail') or usage.get('reason') or '')[:300]
+    fallback['retry_after'] = time.time() + 600
     _write_cache(settings, concept_id, minutes, fallback)
     return fallback
 

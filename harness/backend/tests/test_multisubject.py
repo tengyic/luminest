@@ -190,6 +190,11 @@ def test_lesson_and_question_are_served_for_a_generated_course(client, spec):
     body = lesson.json()
     assert body['generated'] is True
     assert body['simulation']['kind'] == figures.CONCEPT_MAP
+    # The concept map is static and parameterless by design; it still has to carry the
+    # verified graph nodes so the native client can show the relationship rather than a
+    # misleading "unsupported schema" message.
+    static = body['simulation']['static']
+    assert static['nodes'] and any(node['id'] == concept_id for node in static['nodes'])
     assert body['blocks'], 'a generated lesson must still carry teaching blocks'
 
     question = client.get('/api/v1/questions/next', headers=headers,
@@ -409,6 +414,21 @@ def test_every_course_has_four_questions_per_concept():
             assert q['answer_id'] in {o['id'] for o in q['options']}
             assert q['concept_id'] in concepts
             assert q['explanation']
+
+
+def test_reviewed_chinese_wording_for_the_buffer_concept():
+    """The reported "ph resistance" prompt is fixed at its source, not patched in the UI."""
+    from app import courses, generated_curriculum
+
+    course = next(c for c in courses.COURSES if c.id == 'chemistry')
+    _, questions = generated_curriculum.materialise(course)
+    items = [q for q in questions.values()
+             if q['concept_id'] == 'chemistry_buffer_action']
+    assert items
+    assert all('ph resistance' not in q['prompt'].lower() for q in items)
+    reviewed = [q for q in items if q.get('category') == 'term_set_identification']
+    assert reviewed and '抵抗 pH 变化' in reviewed[0]['prompt_zh']
+    assert reviewed[0]['answer_text_zh'] == '缓冲作用'
 
 
 #: The four things a generated item may ask about a concept. A category outside this

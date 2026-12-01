@@ -35,7 +35,9 @@ LESSON = 'fractions'
 @pytest.fixture
 def database(settings):
     engine, factory = make_database(settings)
-    Base.metadata.create_all(engine)
+    from app.user_scope import unscoped
+    with unscoped('test schema setup'):
+        Base.metadata.create_all(engine)
     with factory() as db:
         yield db
     engine.dispose()

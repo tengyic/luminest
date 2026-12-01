@@ -1,6 +1,50 @@
 import SwiftUI
 import WebKit
 
+// MARK: - Voice captions
+
+/// The visible proof that a voice turn is actually happening.
+///
+/// A small status line under the Stage header was not enough: the learner speaks, sees
+/// nothing change, and assumes the microphone is dead. Transcripts now appear as
+/// captions over the Stage — the learner's words as they are recognised, the tutor's
+/// answer when it lands — and each fades slowly instead of vanishing on the next tick.
+/// A reference type because `voice.onFinal` is an escaping closure owned by the view.
+@MainActor final class VoiceCaptionStore: ObservableObject {
+    @Published var learner = ""
+    @Published var tutor = ""
+    @Published var learnerVisible = false
+    @Published var tutorVisible = false
+    private var learnerToken = 0
+    private var tutorToken = 0
+
+    func showLearner(_ text: String) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        learner = text
+        learnerVisible = true
+        learnerToken += 1
+        let token = learnerToken
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 7_000_000_000)
+            guard token == learnerToken else { return }
+            withAnimation(.easeOut(duration: 1.8)) { learnerVisible = false }
+        }
+    }
+
+    func showTutor(_ text: String) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        tutor = text
+        tutorVisible = true
+        tutorToken += 1
+        let token = tutorToken
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            guard token == tutorToken else { return }
+            withAnimation(.easeOut(duration: 1.8)) { tutorVisible = false }
+        }
+    }
+}
+
 // MARK: - Stage store
 
 /// State for the big central Stage. One stage per concept.
@@ -330,10 +374,60 @@ struct SpeakerButton: View {
 
 // MARK: - Stage view
 
+/// Captions over the Stage while a voice turn is in flight. Learner speech is shown
+/// live from the recogniser; the tutor's answer arrives when the turn finishes. Both
+/// linger for several seconds and then fade, so a slow reply never looks like silence.
+private struct VoiceCaptionOverlay: View {
+    @ObservedObject var voice: VoiceIO
+    @ObservedObject var captions: VoiceCaptionStore
+    @ObservedObject var realtime: VoiceRealtime
+
+    private var learnerLive: String {
+        realtime.connected ? realtime.localTranscript : (voice.listening ? voice.transcript : "")
+    }
+    private var tutorLive: String {
+        realtime.connected ? realtime.remoteTranscript : ""
+    }
+
+    var body: some View {
+        let showLearner = !learnerLive.isEmpty || captions.learnerVisible
+        let showTutor = !tutorLive.isEmpty || (captions.tutorVisible && !captions.tutor.isEmpty)
+        if showLearner || showTutor {
+            VStack(alignment: .leading, spacing: 8) {
+                if showLearner {
+                    line("YOU", learnerLive.isEmpty ? captions.learner : learnerLive, Palette.forest)
+                }
+                if showTutor {
+                    line("TUTOR", tutorLive.isEmpty ? captions.tutor : tutorLive, Palette.peachDeep)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(maxWidth: 620, alignment: .leading)
+            .background(Palette.surface.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line, lineWidth: 1))
+            .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .animation(.easeOut(duration: 0.3), value: showLearner || showTutor)
+        }
+    }
+
+    private func line(_ label: String, _ text: String, _ tint: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .font(.system(size: 9, weight: .bold)).tracking(1.1)
+                .foregroundStyle(tint).frame(width: 44, alignment: .leading)
+            Text(text)
+                .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct StageView: View {
     @EnvironmentObject var store: AppStore
     @StateObject private var stage = StageStore()
     @StateObject private var voice = VoiceIO()
+    @StateObject private var captions = VoiceCaptionStore()
     /// Duplex voice to OpenAI Realtime. Used when a key is configured; the push-to-talk
     /// ``VoiceIO`` is suppressed while this is connected to avoid two mic captures.
     @StateObject private var realtime = VoiceRealtime()
@@ -374,19 +468,27 @@ struct StageView: View {
                 if stage.isTeacher { TAFeed(stage: stage).padding(.top, 2) }
             }
         }
+        .overlay(alignment: .bottom) {
+            VoiceCaptionOverlay(voice: voice, captions: captions, realtime: realtime)
+                .padding(.horizontal, 16).padding(.bottom, 14)
+                .allowsHitTesting(false)
+        }
         .onAppear {
             stage.bind(store)
             voice.onFinal = { text in
                 let said = text
+                // The learner must see their own words land before there is a reply —
+                // otherwise a slow model turn reads as a microphone that never worked.
+                captions.showLearner(said)
                 store.run {
                     await store.sendMessage(said)
-                    // In conversation mode the reply has to be spoken, or the exchange is
-                    // one-directional and the learner has to reach for the speaker button
-                    // after every turn. In push-to-talk mode nothing changes: the learner
-                    // asked for one transcript, not a conversation.
-                    guard voice.conversation else { return }
                     let last = store.messages.last(where: { $0["role"].string != "user" })
                     let reply = last?.text("content", fallback: last?.text("message", fallback: "") ?? "") ?? ""
+                    if !reply.isEmpty { captions.showTutor(reply) }
+                    // In conversation mode the reply also has to be spoken, or the
+                    // exchange is one-directional and the learner has to reach for
+                    // the speaker button after every turn. Push-to-talk stays quiet.
+                    guard voice.conversation else { return }
                     // In the tutor's own voice, not the system one: a duplex session
                     // must not change the teacher's voice the moment the learner speaks.
                     if !reply.isEmpty { voice.speakThroughVoiceStudio(reply) }
@@ -536,15 +638,30 @@ struct StageView: View {
                 .help(realtime.connected ? "Cloud voice chat is active"
                       : "Talk back and forth with the tutor on this Mac — no API key, no audio uploaded")
             // Duplex voice chat: a live, two-way conversation with the tutor through
-            // OpenAI Realtime. Requires an API key entered in Settings.
+            // OpenAI Realtime when a key is configured. Without one, the press starts
+            // the on-device conversation instead of dead-ending on a missing key: the
+            // learner wants to talk to the teacher, not to configure an API first.
             Button {
-                realtime.toggle()
+                if RealtimeKey.isConfigured {
+                    realtime.toggle()
+                } else if voice.conversation {
+                    voice.stopConversation()
+                    stage.note = "Voice conversation ended."
+                } else {
+                    store.recordInteraction("voice.local_fallback")
+                    voice.startConversation()
+                    stage.note = "Using on-device voice — no API key needed. Add an OpenAI Realtime key in Settings → Learning environment for cloud voice."
+                }
             } label: {
-                stageLabel(realtime.connected ? "End voice chat" : "Voice chat",
-                           realtime.connected ? "waveform.circle.fill" : "waveform.circle",
+                let cloudActive = realtime.connected
+                let localActive = !RealtimeKey.isConfigured && voice.conversation
+                stageLabel(cloudActive || localActive ? "End voice chat" : "Voice chat",
+                           cloudActive || localActive ? "waveform.circle.fill" : "waveform.circle",
                            compact: compact)
-            }.buttonStyle(LuminfestButtonStyle(primary: realtime.connected))
-                .help(realtime.connected ? "End the live voice conversation" : "Start a live voice conversation with the tutor (OpenAI Realtime)")
+            }.buttonStyle(LuminfestButtonStyle(primary: realtime.connected || (!RealtimeKey.isConfigured && voice.conversation)))
+                .help(RealtimeKey.isConfigured
+                      ? (realtime.connected ? "End the live voice conversation" : "Start a live voice conversation with the tutor (OpenAI Realtime)")
+                      : "Talk to the tutor on this Mac — on-device speech, no API key or upload")
             if stage.isTeacher {
                 Button {
                     Task { await stage.ackHands() }

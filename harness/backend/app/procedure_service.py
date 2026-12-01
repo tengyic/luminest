@@ -1059,11 +1059,15 @@ def next_item(db, user, run: ProcedureRun, *, secret: str, ttl: float,
             Receipt.expires_at > now_ts()).order_by(Receipt.issued_at.desc()).limit(1)) if ids else None
         position = {'block_order': order, 'answered': info['answered'], 'total': info['total']}
         reason = 'A question bound to this lesson block; submit its signed receipt through /attempts.'
+        learner_reason = 'A short check tied to this lesson block.'
         if existing is not None:
-            payload = receipts.public(question, existing, secret, position, reason)
+            payload = receipts.public(question, existing, secret, position, reason,
+                                      learner_reason, 'receipt.lesson')
         else:
             payload = receipts.issue(db, user, question, mode='practice', ttl=ttl,
-                                     secret=secret, progress=position, reason=reason)
+                                     secret=secret, progress=position, reason=reason,
+                                     learner_reason=learner_reason,
+                                     reason_key='receipt.lesson')
             ids.append(payload.pop('receipt_id'))
             links[item_id] = ids
             artifact['item_receipts'] = links

@@ -80,6 +80,10 @@
 
 "state.validation.title" = "The server rejected this request";
 "state.validation.detail" = "This is a validation failure, not a network failure: the app and the server disagree about the request format. The server is probably an older build. Open diagnostics for the version it reports.";
+"state.accountExists.title" = "This account already exists";
+"state.accountExists.detail" = "Sign in with this address, or reset the password if you forgot it. Registering again cannot create a second account.";
+"state.invalidCredentials.title" = "The password does not match";
+"state.invalidCredentials.detail" = "Check the password for this address, or reset it if you forgot it. This is not a session problem.";
 
 /* MARK: - Actions */
 
@@ -153,3 +157,133 @@
 
 "tour.settings.title" = "Make it yours";
 "tour.settings.body" = "Language, theme and text size live in Settings. The interface can be English or 简体中文, and both apply immediately — no relaunch.";
+
+/* MARK: - Tested-screen coverage (2026-11-30 issue report) */
+
+"brand.name" = "Luminest";
+"shell.header.space" = "Your learning space";
+"shell.header.connected" = "Backend connected";
+"shell.header.offline" = "Backend offline";
+"shell.header.createCourse" = "Create a course";
+"shell.footer.note" = "Designed for understanding, not just completion.";
+"shell.footer.brand" = "LUMINEST / LEARNING HARNESS";
+"sidebar.tagline" = "A SPACE TO UNDERSTAND";
+"sidebar.learn" = "LEARN";
+"sidebar.minutes" = "%1$d intentional minutes.\nOne idea at a time.";
+"sidebar.change" = "Change course or goal";
+
+"page.eyebrow.today" = "YOUR LEARNING, IN FOCUS";
+"page.eyebrow.studio" = "UNDERSTAND. EXPLORE. APPLY.";
+"page.eyebrow.map" = "CONNECT THE IDEAS";
+"page.eyebrow.review" = "MAKE IT STICK";
+"page.eyebrow.teacher" = "A LITTLE GUIDANCE";
+"page.eyebrow.projects" = "FROM KNOWING TO MAKING";
+"page.eyebrow.insights" = "EVIDENCE, NOT ASSUMPTIONS";
+"page.eyebrow.settings" = "MAKE LUMINEST YOURS";
+"page.subtitle.today" = "Small steps. Deeper understanding. A little progress, every day.";
+"page.subtitle.studio" = "A quiet space to read, experiment, and work through an idea.";
+"page.subtitle.map" = "See how your understanding grows, one connection at a time.";
+"page.subtitle.review" = "Revisit the right ideas at the right time.";
+"page.subtitle.teacher" = "Ask a question. Find a grounded explanation.";
+"page.subtitle.projects" = "Put your learning into something you can call your own.";
+"page.subtitle.insights" = "An honest picture of the practice you have actually done.";
+"page.subtitle.settings" = "Your goals, your privacy, and your learning environment.";
+
+"today.nextStep" = "YOUR NEXT SMALL STEP";
+"today.adaptive" = "ADAPTIVE";
+"today.plannerFallback" = "PLANNER FALLBACK";
+"today.harnessToggle" = "Plan my next step with the full harness (9 moves, visible reasoning)";
+"today.dailyIntention" = "DAILY INTENTION";
+"today.trackingOn" = "Foreground activity is a focus proxy, not a measure of attention.";
+"today.trackingOff" = "Activity tracking is off. Turn it on only if you want to, in Settings.";
+"today.accuracy" = "Practice accuracy";
+"today.accuracy.detail" = "From submitted answers";
+"today.mastered" = "Ideas mastered";
+"today.mastered.detail" = "Based on learning evidence";
+"today.due" = "Ready to revisit";
+"today.due.detail" = "Your scheduled reviews";
+"today.streak" = "Learning streak";
+"today.streak.detail" = "Days with real practice";
+"today.rhythm" = "Your learning rhythm";
+"today.recent" = "RECENT ACTIVITY";
+"today.empty.title" = "Your story starts here";
+"today.empty.message" = "Complete a diagnostic or a practice question. Real activity will appear here—never invented progress.";
+"today.spaced" = "SPACED PRACTICE";
+"today.keepClose" = "Keep the ideas close.";
+"today.keepClose.detail" = "A few thoughtful reviews make yesterday’s learning part of tomorrow.";
+"today.seeReview" = "See daily review";
+"today.honest" = "Honest by design";
+"today.openLesson" = "Open lesson";
+"today.startDiagnostic" = "Start diagnostic";
+"today.whyThis" = "Why this?";
+"today.learnMore" = "Learn more";
+
+"recommendation.diagnostic" = "We will check one idea you have not confirmed yet, then choose what comes next from what you actually answer.";
+"recommendation.practice" = "This idea is next because it builds on what you have already shown and still needs a little evidence.";
+"recommendation.refresh" = "You already know everything available here, so this is a quick refresher of the idea most likely to need one.";
+"recommendation.revisit" = "We are revisiting a familiar idea whose recall may have faded before moving on to something new.";
+"recommendation.skip_known" = "We are skipping ideas you have already shown you know and focusing on one that still needs evidence.";
+"recommendation.crosscheck" = "This is a fresh cross-check for a point that was still tentative.";
+"recommendation.review" = "This comes only from ideas scheduled for review.";
+"receipt.lesson" = "A short check tied to this lesson block.";
+"receipt.tutor_check" = "A short check of this idea, chosen by your tutor.";
+
+"question.title" = "A moment of practice";
+"question.progress" = "%1$d / %2$d answered";
+"question.exam" = "Exam session · tutor help is unavailable";
+"question.details" = "Show the technical reason";
+"question.reason.transfer" = "Delayed transfer check: this item's family never appeared in your practice, so it measures whether what you learned generalises rather than whether you remember it.";
+"question.promptZh" = "简体中文题干";
+"question.answer" = "Your answer";
+"question.answer.placeholder" = "Enter a numeric or written answer";
+"question.thinking" = "Show your thinking";
+"question.optional" = "Optional";
+"question.submit" = "Submit answer";
+"question.finish" = "Finish session";
+"question.empty" = "No question available";
+"question.retry" = "Retry loading question";
+
+"studio.empty.ready" = "Your studio is ready";
+"studio.empty.choose" = "Choose an idea to begin";
+"studio.empty.detail" = "Lessons come from the backend curriculum, with source material and validated native experiments.";
+"studio.actions.lecture" = "45-min lecture";
+"studio.actions.read" = "Read lesson aloud";
+"studio.actions.stop" = "Stop reading";
+"studio.actions.present" = "Explain mode";
+"studio.actions.deck" = "Narrated deck";
+"studio.actions.board" = "Course board";
+"studio.actions.more" = "More tools";
+"studio.actions.practice" = "Put it into practice";
+"studio.voice.local" = "Read by the local VoiceStudio voice backend — the same voice the tutor uses.";
+"studio.voice.system" = "Read by this Mac's built-in voice. Start VoiceStudio for the tutor's voice; the button falls back to this one when it is not running.";
+"studio.tutor.title" = "A little guidance";
+"studio.tutor.ask" = "Ask the tutor";
+"studio.tutor.draw" = "Draw it";
+"studio.tutor.steps" = "Step by step";
+"studio.tutor.quiz" = "Quiz me";
+"studio.tutor.simplify" = "Simplify";
+"studio.tutor.chinese" = "Explain in Chinese";
+"studio.tutor.chinesePrompt" = "请用简体中文解释当前课程内容，保留关键术语并给出自然、准确的中文表述。";
+"studio.lesson.language" = "This course text is in its original language. Use “Explain in Chinese” for a grounded Simplified Chinese explanation.";
+"studio.learnMore" = "Learn more";
+
+"simulation.conceptMap.title" = "How this idea connects";
+"simulation.conceptMap.scope" = "A static map from this course’s own prerequisite edges. It is not a physical or mathematical model.";
+"simulation.unsupported" = "This simulation is not available in this build. The lesson text and course board remain usable; no generated code is executed.";
+"simulation.predict" = "Predict, then check";
+"simulation.check" = "Check";
+"simulation.localNote" = "This is a local exploration, not a graded attempt. Changing a slider changes only the plotted mathematics.";
+
+"question.loading" = "Preparing your next question…";
+
+"question.empty.detail" = "The backend has no question for this session. You can finish and return to your learning space.";
+
+"question.finishShort" = "Finish";
+
+"question.resume" = "Resume timer";
+
+"question.pause" = "Pause";
+
+"question.next" = "Next question";
+
+"question.retrySubmit" = "Retry submission";

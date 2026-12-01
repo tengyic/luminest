@@ -307,6 +307,23 @@ def _earliest_pre_migration(directory, version=None):
 
 def initialize(engine, *, automatic_backup=True, backup_dir=None,
                backup_creator=create_sqlite_backup):
+    """Operator entry point: run additive migrations under an audited hatch.
+
+    The tenant guard sees DDL on learner-owned tables through application engines
+    and refuses it unless a reason is supplied. A schema migration is precisely
+    the reviewed cross-user operation that hatch exists for: it adds columns and
+    tables for every account at once and rewrites no learner rows. Keeping the
+    reason here means a route can never accidentally call migration code without
+    saying why.
+    """
+    from app.user_scope import unscoped
+    with unscoped('operator schema migration: additive DDL on learner tables'):
+        return _initialize(engine, automatic_backup=automatic_backup,
+                           backup_dir=backup_dir, backup_creator=backup_creator)
+
+
+def _initialize(engine, *, automatic_backup=True, backup_dir=None,
+                backup_creator=create_sqlite_backup):
     """Create a fresh schema or apply data-preserving migrations.
 
     Before the first DDL statement on an existing, non-empty SQLite database an online

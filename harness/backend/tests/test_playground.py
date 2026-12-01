@@ -437,8 +437,10 @@ def _concepts_for(course_id: str):
 def db(settings):
     """A session against the same database the ``learner`` fixture registered into."""
     from app.db import Base, make_database
+    from app.user_scope import unscoped
     engine, factory = make_database(settings)
-    Base.metadata.create_all(engine)
+    with unscoped('test schema setup'):
+        Base.metadata.create_all(engine)
     session = factory()
     try:
         yield session
@@ -646,20 +648,25 @@ def test_a_refused_outcome_writes_no_run(learner, db, user_row):
     matters, not the status code."""
     from sqlalchemy import select
     from app.db import PlaygroundRun
+    from app.user_scope import unscoped
     client, token = learner
     headers = {'Authorization': 'Bearer ' + token}
     slug = catalogue.all_games()[0]['slug']
     _insert_exam(db, user_row)
 
-    db.rollback()
-    before = len(db.scalars(select(PlaygroundRun)).all())
+    # The assertion is about the whole table, not one learner: take the audited hatch
+    # so the guard still holds on every application read path.
+    with unscoped('test assertion: count all playground runs'):
+        db.rollback()
+        before = len(db.scalars(select(PlaygroundRun)).all())
 
     response = client.post(f'/api/v1/playground/games/{slug}/outcome',
                            headers=headers, json={'correct': True, 'tries': 1})
     assert response.status_code == 403
 
-    db.rollback()
-    after = len(db.scalars(select(PlaygroundRun)).all())
+    with unscoped('test assertion: count all playground runs'):
+        db.rollback()
+        after = len(db.scalars(select(PlaygroundRun)).all())
     assert after == before, 'a refused outcome still wrote a PlaygroundRun row'
 
 

@@ -193,17 +193,27 @@ The wrapper reads `journeys-events.json` (not a stub) and ANDs it with
 
 ## Test evidence
 
-Every number below comes from a reproducible command and a machine-readable/log
-artifact, not from the presence of a file. Run them from `harness/` unless noted.
+Every number below is bound to a commit reachable from this branch, a reproducible
+command, and a machine-readable/log artifact — never to the presence of a file.
+Run them from `harness/` unless noted. `tests/test_evidence_binding.py` enforces the
+binding; a number whose commit is not an ancestor of `HEAD` fails CI.
 
-| Gate | Result | Reproduce | Evidence |
-| --- | --- | --- | --- |
-| Closed-Alpha end-to-end | **47/47 checks, 0 failed steps** (2026-11-19, provider funded). Was 45/47 on 2026-11-17 on the same code, both failures caused by provider **HTTP 402** | `python3 scripts/alpha_e2e_gate.py --base http://127.0.0.1:<port> --course ap_psychology` | `outputs/alpha_e2e_evidence.json` |
-| Backend full suite | **2482 passed / 0 failed / 2 skipped** (2484 collected, 32m33s, 2026-11-17) | `cd backend && env -u PYTHONPATH -u NODE_OPTIONS .venv/bin/python -m pytest -q --basetemp=.pytest-basetemp-XXXX -p no:cacheprovider` | summary embedded here; raw log stays local (see note below) |
-| Native unit tests | **140 passed / 0 failed** (3.9 s) | `cd native && env -u PYTHONPATH swift test --disable-sandbox` | — |
-| Frozen backend smoke | **11/11** | `python3 scripts/package.py --backend-only --allow-template-legal` | `outputs/closed-beta-2026-11-15/` |
-| Native journey gate | **10/10 journeys**, `appExitCode=0` | see *Native journey gate* above | `outputs/native-qa/journey-full-10/` |
-| Capability register | 47 implemented / 16 partial / 2 external | `python3 scripts/verify_feature_register.py --check` | `docs/feature_verification_register.json` |
+The API contract is generated, never hand-maintained: `python backend/scripts/openapi_contract.py
+--check` freezes FastAPI's OpenAPI document, derives `webapp/src/generated/api-types.ts`
+from it, and replays the recorded samples in `backend/tests/fixtures/contract_samples.json`.
+Every `/api/v1` route in `api_surface.json` must appear in the artifact. Streamed events
+carry an additive `id` / `type` / `payload` envelope. MCP is a caller adapter, not a
+capability bus: `backend/app/mcp_server.py` exposes a small allowlist over the public API
+plus admin-only read-only material connectors; it never mounts `toolbox.REGISTRY`.
+
+| Gate | Result | Commit | Reproduce | Evidence |
+| --- | --- | --- | --- | --- |
+| Closed-Alpha end-to-end | **47/47 checks, 0 failed steps** (2026-11-19, provider funded). Was 45/47 on 2026-11-17 on the same code, both failures caused by provider **HTTP 402** | `4a83d86` | `python3 scripts/alpha_e2e_gate.py --base http://127.0.0.1:<port> --course ap_psychology` | `outputs/alpha_e2e_evidence.json` |
+| Backend full suite | **2482 passed / 0 failed / 2 skipped** (2484 collected, 32m33s, 2026-11-17) | `e424446` | `cd backend && env -u PYTHONPATH -u NODE_OPTIONS .venv/bin/python -m pytest -q --basetemp=.pytest-basetemp-XXXX -p no:cacheprovider` | summary embedded here; raw log stays local (see note below) |
+| Native unit tests | **140 passed / 0 failed** (3.9 s) | `e424446` | `cd native && env -u PYTHONPATH swift test --disable-sandbox` | — |
+| Frozen backend smoke | **11/11** | `4a83d86` | `python3 scripts/package.py --backend-only --allow-template-legal` | `outputs/closed-beta-2026-11-15/` |
+| Native journey gate | **10/10 journeys**, `appExitCode=0` | `60a70bd` | see *Native journey gate* above | `outputs/native-qa/journey-full-10/` |
+| Capability register | 47 implemented / 16 partial / 2 external | `e424446` | `python3 scripts/verify_feature_register.py --check` | `docs/feature_verification_register.json` |
 
 The register and the verdict document are committed. The raw evidence under `outputs/`
 and `*.log` is intentionally gitignored (local build/QA artifacts), so the `outputs/…`

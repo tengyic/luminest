@@ -4,36 +4,80 @@ struct QuestionView: View {
     @EnvironmentObject var store: AppStore
     @State private var confirmFinish = false
     var exam: Bool { store.question["mode"].string == "exam" }
+    /// A short, learner-facing reason when the backend supplies one; older backends
+    /// fall back to the audit string rather than leaving the line blank.
+    var learnerReason: String {
+        let key = store.question["reason_key"].string
+        if !key.isEmpty {
+            let translated = L10n.t(key)
+            if translated != key { return translated }
+        }
+        let short = store.question["learner_reason"].string
+        return short.isEmpty ? store.question["selection_reason"].string : short
+    }
     var canSubmit: Bool { !store.answerOption.isEmpty || !store.answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// A reviewed Chinese stem replaces the English one only when the interface is
+    /// Chinese. The English stem stays available underneath as the source of truth.
+    var displayPrompt: String {
+        let preferred = UserDefaults.standard.string(forKey: "luminfest.language")
+        let chinese = preferred == "zh-Hans"
+            || (preferred == nil && Locale.current.language.languageCode?.identifier == "zh")
+        if chinese, !store.question["prompt_zh"].string.isEmpty {
+            return store.question["prompt_zh"].string
+        }
+        return store.question["prompt"].string
+    }
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                HStack(spacing: 10) { Image(systemName: "sun.max.fill").foregroundStyle(Palette.forest); Text("A moment of practice").font(.system(size: 15, weight: .semibold)) }
+                HStack(spacing: 10) { Image(systemName: "sun.max.fill").foregroundStyle(Palette.forest); Text(L10n.t("question.title")).font(.system(size: 15, weight: .semibold)) }
                 Spacer()
                 Tag(text: store.question.text("mode", fallback: "Learning").uppercased(), color: Palette.lavender)
-                Button { if store.attempt.isNull && !store.question.isNull { confirmFinish = true } else { store.requestFinishQuestion() } } label: { Image(systemName: "xmark").font(.system(size: 12)).padding(8).background(Palette.muted, in: Circle()) }.buttonStyle(.plain).help("Finish session")
+                Button { if store.attempt.isNull && !store.question.isNull { confirmFinish = true } else { store.requestFinishQuestion() } } label: { Image(systemName: "xmark").font(.system(size: 12)).padding(8).background(Palette.muted, in: Circle()) }.buttonStyle(.plain).help(L10n.t("question.finish"))
             }.padding(24).background(Color.white.opacity(0.6))
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if store.question.isNull {
-                        if store.questionBusy { ProgressView("Preparing your next question…").frame(maxWidth: .infinity).padding(60) }
+                        if store.questionBusy { ProgressView(L10n.t("question.loading")).frame(maxWidth: .infinity).padding(60) }
                         else {
-                            EmptyState(icon: "checkmark.circle", title: "No question available", message: store.questionError ?? "The backend has no question for this session. You can finish and return to your learning space.")
+                            EmptyState(icon: "checkmark.circle", title: L10n.t("question.empty"), message: store.questionError ?? L10n.t("question.empty.detail"))
                             if store.questionError != nil {
-                                Button("Retry loading question") { store.run { await store.startQuestion(mode: store.pendingQuestionMode, concept: store.pendingQuestionConcept) } }.buttonStyle(LuminfestButtonStyle(primary: false)).accessibilityIdentifier("question.retry")
+                                Button(L10n.t("question.retry")) { store.run { await store.startQuestion(mode: store.pendingQuestionMode, concept: store.pendingQuestionConcept) } }.buttonStyle(LuminfestButtonStyle(primary: false)).accessibilityIdentifier("question.retry")
                             }
                         }
                     } else {
                         HStack {
                             Eyebrow(text: store.question["concept_title"].string.uppercased())
                             Spacer()
-                            Text("\(store.question["progress"]["answered"].int) / \(store.question["progress"]["total"].int) answered").font(.system(size: 11)).foregroundStyle(Palette.secondary)
+                            Text(L10n.tf("question.progress", store.question["progress"]["answered"].int, store.question["progress"]["total"].int)).font(.system(size: 11)).foregroundStyle(Palette.secondary)
                             Image(systemName: "timer").foregroundStyle(Palette.forest)
                             Text(String(format: "%02d:%02d", Int(store.questionElapsed) / 60, Int(store.questionElapsed) % 60)).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.forest)
                         }
-                        if exam { Label("Exam session · tutor help is unavailable", systemImage: "lock").font(.system(size: 11)).foregroundStyle(Palette.secondary) }
-                        else if !store.question["selection_reason"].string.isEmpty { Text(store.question["selection_reason"].string).font(.system(size: 11)).foregroundStyle(Palette.secondary) }
-                        Text(store.question["prompt"].string).font(.system(size: 22, weight: .medium)).tracking(-0.4).lineSpacing(6).fixedSize(horizontal: false, vertical: true)
+                        if exam { Label(L10n.t("question.exam"), systemImage: "lock").font(.system(size: 11)).foregroundStyle(Palette.secondary) }
+                        else if !learnerReason.isEmpty {
+                            // The audit trail stays available but does not lead: BKT,
+                            // empirical-Bayes and calibration states are implementation
+                            // details, not the answer to "why am I seeing this?".
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(learnerReason).font(.system(size: 12)).foregroundStyle(Palette.ink)
+                                if !store.question["selection_reason"].string.isEmpty {
+                                    DisclosureGroup(L10n.t("question.details")) {
+                                        Text(store.question["selection_reason"].string)
+                                            .font(.system(size: 10)).foregroundStyle(Palette.secondary)
+                                            .textSelection(.enabled)
+                                    }
+                                    .font(.system(size: 10)).foregroundStyle(Palette.secondary)
+                                }
+                            }
+                        }
+                        Text(displayPrompt).font(.system(size: 22, weight: .medium)).tracking(-0.4).lineSpacing(6).fixedSize(horizontal: false, vertical: true)
+                        if !store.question["prompt_zh"].string.isEmpty,
+                           store.question["prompt_zh"].string != store.question["prompt"].string {
+                            Text(store.question["prompt_zh"].string)
+                                .font(.system(size: 13)).foregroundStyle(Palette.secondary)
+                                .lineSpacing(4).textSelection(.enabled)
+                                .accessibilityIdentifier("question.promptZh")
+                        }
                         if !store.question["options"].array.isEmpty {
                             VStack(spacing: 10) {
                                 ForEach(store.question["options"].array, id: \.["id"].string) { option in
@@ -52,10 +96,10 @@ struct QuestionView: View {
                                 }
                             }
                         } else {
-                            VStack(alignment: .leading, spacing: 9) { Text("Your answer").font(.system(size: 12, weight: .semibold)); TextField("Enter a numeric or written answer", text: $store.answerText, axis: .vertical).lineLimit(2...5).textFieldStyle(.plain).padding(15).background(Color.white, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.line)).disabled(store.answerFrozen || !store.attempt.isNull).accessibilityIdentifier("question.answer") }
+                            VStack(alignment: .leading, spacing: 9) { Text(L10n.t("question.answer")).font(.system(size: 12, weight: .semibold)); TextField(L10n.t("question.answer.placeholder"), text: $store.answerText, axis: .vertical).lineLimit(2...5).textFieldStyle(.plain).padding(15).background(Color.white, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.line)).disabled(store.answerFrozen || !store.attempt.isNull).accessibilityIdentifier("question.answer") }
                         }
                         VStack(alignment: .leading, spacing: 9) {
-                            HStack { Text("Show your thinking").font(.system(size: 12, weight: .semibold)); Text("Optional").font(.system(size: 10)).foregroundStyle(Palette.secondary) }
+                            HStack { Text(L10n.t("question.thinking")).font(.system(size: 12, weight: .semibold)); Text(L10n.t("question.optional")).font(.system(size: 10)).foregroundStyle(Palette.secondary) }
                             TextEditor(text: $store.reasoning).font(.system(size: 13)).scrollContentBackground(.hidden).padding(10).frame(height: 88).background(Color.white, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.line)).disabled(store.answerFrozen || !store.attempt.isNull).accessibilityIdentifier("question.reasoning")
                         }
                         if store.attempt.isNull {
@@ -68,17 +112,17 @@ struct QuestionView: View {
                 }.padding(30)
             }
             HStack {
-                Button("Finish") { if store.attempt.isNull && !store.question.isNull { confirmFinish = true } else { store.requestFinishQuestion() } }.buttonStyle(LuminfestButtonStyle(primary: false)).accessibilityIdentifier("question.finish")
+                Button(L10n.t("question.finishShort")) { if store.attempt.isNull && !store.question.isNull { confirmFinish = true } else { store.requestFinishQuestion() } }.buttonStyle(LuminfestButtonStyle(primary: false)).accessibilityIdentifier("question.finish")
                 if store.attempt.isNull && !store.question.isNull {
-                    Button(store.questionPaused ? "Resume timer" : "Pause") { store.questionPaused.toggle() }.buttonStyle(.borderless).font(.system(size: 12)).disabled(store.answerFrozen)
+                    Button(store.questionPaused ? L10n.t("question.resume") : L10n.t("question.pause")) { store.questionPaused.toggle() }.buttonStyle(.borderless).font(.system(size: 12)).disabled(store.answerFrozen)
                 }
                 Spacer()
                 if store.questionBusy { ProgressView().controlSize(.small) }
                 if !store.attempt.isNull {
-                    if store.attempt["assessment_complete"].bool || store.attempt["exam_complete"].bool { Button("Finish session") { store.requestFinishQuestion() }.buttonStyle(LuminfestButtonStyle()).accessibilityIdentifier("question.next") }
-                    else { Button { let mode = store.question.text("mode", fallback: "practice"); let concept = mode == "diagnostic" || mode == "exam" ? nil : store.question["concept_id"].string; store.run { await store.startQuestion(mode: mode, concept: concept) } } label: { Label("Next question", systemImage: "arrow.right") }.buttonStyle(LuminfestButtonStyle()).accessibilityIdentifier("question.next") }
+                    if store.attempt["assessment_complete"].bool || store.attempt["exam_complete"].bool { Button(L10n.t("question.finish")) { store.requestFinishQuestion() }.buttonStyle(LuminfestButtonStyle()).accessibilityIdentifier("question.next") }
+                    else { Button { let mode = store.question.text("mode", fallback: "practice"); let concept = mode == "diagnostic" || mode == "exam" ? nil : store.question["concept_id"].string; store.run { await store.startQuestion(mode: mode, concept: concept) } } label: { Label(L10n.t("question.next"), systemImage: "arrow.right") }.buttonStyle(LuminfestButtonStyle()).accessibilityIdentifier("question.next") }
                 } else if !store.question.isNull {
-                    Button(store.answerFrozen ? "Retry submission" : "Submit answer") { store.recordInteraction("question.submit"); store.run { await store.submitAnswer() } }.buttonStyle(LuminfestButtonStyle()).disabled(!canSubmit || store.questionBusy || store.questionPaused).accessibilityIdentifier("question.submit")
+                    Button(store.answerFrozen ? L10n.t("question.retrySubmit") : L10n.t("question.submit")) { store.recordInteraction("question.submit"); store.run { await store.submitAnswer() } }.buttonStyle(LuminfestButtonStyle()).disabled(!canSubmit || store.questionBusy || store.questionPaused).accessibilityIdentifier("question.submit")
                 }
             }.padding(24).background(Color.white.opacity(0.6))
         }

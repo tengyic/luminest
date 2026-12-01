@@ -100,9 +100,21 @@ struct PlaygroundWebView: NSViewRepresentable {
         /// page the app does not serve can ever read the token this view holds.
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard let url = navigationAction.request.url,
-                  url.host?.lowercased() == host, url.scheme?.lowercased() == scheme else {
-                if let url = navigationAction.request.url { NSWorkspace.shared.open(url) }
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.cancel); return
+            }
+            // `about:srcdoc` is the iframe the simulations render their HTML into. It
+            // has no host and must stay inside this WebView; handing it to Launch Services
+            // made macOS ask repeatedly which app should open "about:srcdoc".
+            if url.scheme?.lowercased() == "about" {
+                decisionHandler(.allow); return
+            }
+            guard url.host?.lowercased() == host, url.scheme?.lowercased() == scheme else {
+                // Only real web links go to the browser. Other schemes are cancelled
+                // silently rather than producing a stack of system dialogs.
+                if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    NSWorkspace.shared.open(url)
+                }
                 decisionHandler(.cancel)
                 return
             }

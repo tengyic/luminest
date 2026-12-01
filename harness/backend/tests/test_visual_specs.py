@@ -49,6 +49,9 @@ VALID_SPECS: dict[str, dict] = {
     'desmos': {'expressions': [{'latex': 'x^2'}]},
     'tikz': {'source': r'\begin{tikzpicture}\draw (0,0) circle (1in);\end{tikzpicture}'},
     'tex': {'latex': r'x^2 + 1', 'display': True},
+    'svg': {'markup': (
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'>"
+        "<circle cx='20' cy='20' r='15' fill='#3b82f6'/></svg>")},
 }
 
 
@@ -85,7 +88,7 @@ def test_catalog_states_are_explicit():
     assert CATALOG['desmos']['provider'] == 'external'
     assert CATALOG['desmos']['requires'] == 'desmosApiKey'
     assert CATALOG['tikz']['requires'] == 'tikzAssets'
-    for kind in ('mafs', 'plotly', 'jsxgraph', 'mathbox', 'molecule', 'tex'):
+    for kind in ('mafs', 'plotly', 'jsxgraph', 'mathbox', 'molecule', 'tex', 'svg'):
         assert CATALOG[kind]['provider'] == 'bundled'
         assert CATALOG[kind]['status'] == 'available'
 

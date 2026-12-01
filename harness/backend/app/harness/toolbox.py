@@ -968,7 +968,9 @@ def check_understanding(ctx: ToolContext, concept_id: str, exclude: Sequence[str
     pool.sort(key=lambda q: q['id'])
     question = receipts.issue(
         db, user, pool[0], mode='practice', ttl=ttl, secret=secret,
-        reason='The tutor requested a retrieval check for this enrolled-course concept.')
+        reason='The tutor requested a retrieval check for this enrolled-course concept.',
+        learner_reason='A short check of this idea, chosen by your tutor.',
+        reason_key='receipt.tutor_check')
     return ToolResult('check_understanding', True,
                       {'question': question, 'available': len(pool)},
                       citations=[_lesson_citation(lesson)],

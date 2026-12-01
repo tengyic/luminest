@@ -192,6 +192,7 @@ struct ModelSettingsCard: View {
                 "model": model, "api_key": apiKey, "timeout": Double(timeout) ?? 30,
             ])
             apply(status)
+            store.modelStatus = status
             apiKey = ""
             noteFailed = false
             note = "Saved. The new model is live without a restart."
@@ -224,6 +225,7 @@ struct ModelSettingsCard: View {
         do {
             let status = try await store.api.json("/settings/model-config", method: "DELETE")
             apply(status)
+            store.modelStatus = status
             noteFailed = false
             note = "Runtime configuration removed; the instance now uses its environment."
         } catch {

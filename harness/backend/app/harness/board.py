@@ -27,6 +27,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import secrets
 import threading
 import time
@@ -72,6 +73,21 @@ def _path(settings, board_id: str) -> Path:
 def _valid_id(board_id: str) -> bool:
     return bool(board_id) and len(board_id) <= 80 and all(
         c.isalnum() or c in '-_' for c in board_id)
+
+
+def concept_board_id(concept_id: str, owner_id: str) -> str:
+    """The standing board for one learner and one concept.
+
+    A bare ``board-<concept>`` id is global in the board store, so the first
+    learner to open a concept owns it and everybody else gets 409 "board id is
+    taken". Namespacing by the authenticated owner keeps the tutor and the
+    canvas deterministic for one learner without letting accounts collide.
+    The suffix is a digest, not a username: board ids are copied into prompts
+    and URLs, so they must not disclose account identifiers.
+    """
+    safe = re.sub(r'[^a-z0-9_.-]+', '-', str(concept_id or '').casefold())[:52].strip('-') or 'concept'
+    owner = hashlib.sha256(str(owner_id).encode('utf-8')).hexdigest()[:8]
+    return f'board-{safe}-{owner}'
 
 
 def _finite(value: Any) -> bool:

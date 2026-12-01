@@ -162,6 +162,25 @@ def test_the_draw_aloud_protocol_arrives_only_when_a_board_is_in_scope(agent_cli
     assert 'the whiteboard is the classroom' not in captured['system']
 
 
+def test_the_board_id_in_the_prompt_is_owner_scoped(agent_client, monkeypatch):
+    """A client-supplied ``wb-<concept>`` is a hint, not an address.
+
+    The previous prompt copied it verbatim, so the tutor drew on a global document
+    that a second learner could not create; the board also sat empty and its undo
+    stack stayed unusable. The server now re-derives the id from the session.
+    """
+    captured = system_of(monkeypatch)
+    headers, _ = account(agent_client)
+    agent_client.post('/api/v1/agent/chat', headers=headers, json={
+        'message': 'Explain fractions', 'context': {'concept_id': 'fractions',
+                                                    'board_id': 'wb-fractions'}})
+    assert 'wb-fractions' not in captured['system']
+    assert 'the whiteboard is the classroom' in captured['system']
+    import re
+    scoped = re.search(r'has id (board-fractions-[a-f0-9]{8})', captured['system'])
+    assert scoped, captured['system'][-800:]
+
+
 def test_an_invalid_board_id_gets_no_board_framing(agent_client, monkeypatch):
     """A client-supplied id is data until it matches the board id shape; a malformed one
     must not open the whiteboard section of the prompt."""

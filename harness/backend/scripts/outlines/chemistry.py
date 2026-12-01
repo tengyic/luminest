@@ -905,7 +905,7 @@ UNITS = [
                 ('Buffer Action',
                  'A buffer resists pH change because it contains a weak acid and its conjugate '
                  'base in comparable amounts, which neutralise any added acid or base.',
-                 ['buffer', 'conjugate pair', 'ph resistance']),
+                 ['buffer', 'conjugate pair', 'resistance to pH change']),
                 ('The Henderson-Hasselbalch Equation',
                  'A buffer pH equals the acid pKa plus the logarithm of the conjugate base to '
                  'acid ratio, and the buffer works best within about one pH unit of that pKa.',

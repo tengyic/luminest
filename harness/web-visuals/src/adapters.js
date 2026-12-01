@@ -405,6 +405,35 @@ function renderTex(spec, host) {
   return { dispose: () => { if (block.parentNode) block.parentNode.removeChild(block); } };
 }
 
+/**
+ * SVG diagrams arrive as markup the server rebuilt from a strict allowlist. Defense in
+ * depth: paint through an <img> with a Blob URL, never by assigning innerHTML. A browser
+ * does not execute scripts in an SVG loaded as an image even if a sanitizer regression
+ * ever let one through, and external references in that context are not fetched.
+ */
+function renderSvg(spec, host) {
+  const markup = typeof spec.markup === 'string' ? spec.markup.trim() : '';
+  if (!markup.startsWith('<svg') || !markup.includes('</svg>')) {
+    throw new VisualError('INVALID_SPEC', 'svg: markup is missing or malformed');
+  }
+  const blob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const img = document.createElement('img');
+  img.className = 'luminest-svg';
+  img.alt = 'Generated diagram';
+  img.draggable = false;
+  img.src = url;
+  const style = document.createElement('style');
+  style.textContent = '.luminest-svg{display:block;width:100%;height:100%;object-fit:contain}';
+  host.appendChild(style);
+  host.appendChild(img);
+  return { dispose: () => {
+    if (img.parentNode) img.parentNode.removeChild(img);
+    if (style.parentNode) style.parentNode.removeChild(style);
+    URL.revokeObjectURL(url);
+  } };
+}
+
 const ADAPTERS = Object.freeze({
   mafs: renderMafs,
   plotly: renderPlotly,
@@ -414,6 +443,7 @@ const ADAPTERS = Object.freeze({
   desmos: renderDesmos,
   tikz: renderTikZ,
   tex: renderTex,
+  svg: renderSvg,
 });
 
 export const RENDERER_TYPES = Object.keys(ADAPTERS);

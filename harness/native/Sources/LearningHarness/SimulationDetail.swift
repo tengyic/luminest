@@ -11,7 +11,16 @@ enum SimulationMath {
     static func parameters(_ schema: JSON) -> [SimulationParameter] {
         let kind = schema["kind"].string.lowercased()
         return schema["parameters"].array.compactMap { json in
-            guard var parameter = SimulationParameter.parse(json) else { return nil }
+            guard var parameter = SimulationParameter.parseLessonParameter(json) else { return nil }
+            // A reversed or collapsed backend range must not make the lab unusable.
+            // Clamp to finite values and collapse a degenerate range around its value.
+            let lo = parameter.range.lowerBound.isFinite ? parameter.range.lowerBound : 0
+            let hi = parameter.range.upperBound.isFinite ? parameter.range.upperBound : lo + 1
+            let safeHi = hi > lo ? hi : lo + 1
+            let safeValue = parameter.value.isFinite
+                ? min(safeHi, max(lo, parameter.value)) : lo
+            parameter = SimulationParameter(id: parameter.id, label: parameter.label,
+                                            range: lo...safeHi, value: safeValue)
             let discrete = (kind == "fraction" && ["value", "denominator"].contains(parameter.id)) || (kind == "probability" && ["value", "n", "trials"].contains(parameter.id)) || (kind == "sampling" && ["value", "n"].contains(parameter.id))
             if discrete {
                 let ceiling = kind == "probability" ? 100.0 : 1000.0

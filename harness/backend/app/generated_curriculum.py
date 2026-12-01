@@ -53,6 +53,17 @@ VARIANTS = 4
 
 OPTION_IDS = ('a', 'b', 'c', 'd')
 
+#: Hand-checked Simplified Chinese renderings for generated term-set items whose
+#: English wording was reported as unnatural. Only concepts with a reviewed
+#: translation appear here; everything else stays in the course's own language
+#: rather than being machine-translated at request time.
+ZH_TERM_SETS: dict[str, dict[str, Any]] = {
+    'chemistry_buffer_action': {
+        'title': '缓冲作用',
+        'terms': ['缓冲溶液', '共轭酸碱对', '抵抗 pH 变化'],
+    },
+}
+
 #: Question ids must fit the receipt schema, which caps them at 64 characters.
 MAX_QUESTION_ID = 64
 
@@ -180,6 +191,17 @@ def _concept_entry(course_id: str, node, graph) -> dict[str, Any]:
             'scope': ('A concept map derived from this course\'s own prerequisite edges and '
                       'your own recorded mastery. It is not a physical or mathematical model.'),
             'parameters': [],
+            # A zero-parameter concept map is valid, not an unsupported live schema.
+            # Carry the graph-derived nodes and edges so the native client can render
+            # the relationship rather than refusing the whole exploration area.
+            'static': {
+                'nodes': [{'id': item.id, 'title': item.title} for item in
+                          [*(graph.nodes[p] for p in prerequisites), node,
+                           *[graph.nodes[d] for d in graph.children(node.id)[:4]
+                             if d in graph.nodes]][:8]],
+                'edges': [{'from': p, 'to': node.id} for p in prerequisites]
+                         + [{'from': node.id, 'to': d} for d in graph.children(node.id)[:4]],
+            },
         },
         'project': {
             'title': f'{node.title}: explain and apply',
@@ -336,6 +358,14 @@ def _term_set_item(course_id: str, node, graph, pool: list) -> dict[str, Any]:
     listed = ', '.join(f'"{term}"' for term in own)
     prompt = (f'Which concept do these terms describe: {listed}?' if len(own) > 1
               else f'Which concept does this term describe: {listed}?')
+    translations: dict[str, Any] = {}
+    reviewed = ZH_TERM_SETS.get(node.id)
+    if reviewed:
+        zh_terms = '、'.join(reviewed['terms'])
+        translations = {
+            'prompt_zh': f'以下哪些术语描述的是同一个概念：{zh_terms}？',
+            'answer_text_zh': reviewed['title'],
+        }
     return _assemble(course_id, node, 3,
                      prompt=prompt,
                      correct_text=node.title,
@@ -345,13 +375,15 @@ def _term_set_item(course_id: str, node, graph, pool: list) -> dict[str, Any]:
                                   f'{node.title}. The other options are nearby concepts '
                                   f'the course describes with different words.'),
                      next_action=f'Re-read the "Core idea" block for {node.title}.',
-                     confusion='These terms describe "{confused}", not "{title}".')
+                     confusion='These terms describe "{confused}", not "{title}".',
+                     translations=translations)
 
 
 def _assemble(course_id: str, node, variant: int, *, prompt: str, correct_text: str,
               distractors: list[tuple[Any, str]], category: str, explanation: str,
               next_action: str,
               confusion: str = 'This is the statement for "{confused}", not for "{title}".',
+              translations: Mapping[str, Any] | None = None,
               ) -> dict[str, Any]:
     """Build one four-option item, shuffling deterministically and recording diagnoses.
 
@@ -413,6 +445,7 @@ def _assemble(course_id: str, node, variant: int, *, prompt: str, correct_text: 
         'explanation': explanation,
         'category': category,
         'distractor_diagnoses': diagnoses,
+        **dict(translations or {}),
     }
 
 

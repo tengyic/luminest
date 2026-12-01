@@ -186,8 +186,8 @@ backend. A separate drift guard now reads `SCHEMA_VERSION` out of `backend/app/d
 asserts equality with the Swift constant (`testExpectedSchemaVersionMatchesTheBackendSource`,
 `BackendLauncherTests.swift:216-238`). That guard catches the drift but the duplication
 remains, so this is still the counter-example, not the model.
-[ADR-0006](ADR-0006-no-duplicated-business-logic.md) recorded the missing binding (that ADR
-is not present in this tree); the binding here is the test named above.
+[ADR-0006](ADR-0006-no-duplicated-business-logic.md) records why this mirror is tolerated
+only while the drift guard exists; the binding here is the test named above.
 
 **Enforcement status:** tests for retention and TTL; a new guard for the schema mirror; no
 general mechanism.

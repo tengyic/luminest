@@ -1402,6 +1402,8 @@ def concept_entry(course_id: str, node: ConceptNode, graph: KnowledgeGraph,
                   concept: ExtractedConcept) -> dict[str, Any]:
     """One concept in the ``CONCEPTS`` registry shape, so every route works unchanged."""
     prerequisites = [p for p in graph.parents(node.id) if p in graph.nodes]
+    prerequisite_nodes = [graph.nodes[p] for p in prerequisites]
+    dependants = [graph.nodes[d] for d in graph.children(node.id) if d in graph.nodes]
     return {
         'id': node.id,
         'title': node.title,
@@ -1428,6 +1430,16 @@ def concept_entry(course_id: str, node: ConceptNode, graph: KnowledgeGraph,
             'scope': ("A concept map derived from your own source's prerequisite order and your "
                       'recorded mastery. It is not a physical or mathematical model.'),
             'parameters': [],
+            # A concept map has no numeric parameters: it is a verified, static view of the
+            # graph, not a live model. Sending the nodes and edges makes that explicit so the
+            # client can render the real curriculum relationship instead of an "unsupported
+            # schema" refusal that made a working lesson look broken.
+            'static': {
+                'nodes': [{'id': item.id, 'title': item.title} for item in
+                          [*prerequisite_nodes, node, *dependants][:8]],
+                'edges': [{'from': item.id, 'to': node.id} for item in prerequisite_nodes]
+                         + [{'from': node.id, 'to': item.id} for item in dependants[:4]],
+            },
         },
         'project': {
             'title': f'{node.title}: explain and apply',

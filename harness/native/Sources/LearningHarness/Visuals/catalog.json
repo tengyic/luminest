@@ -7,7 +7,8 @@
     "molecule",
     "desmos",
     "tikz",
-    "tex"
+    "tex",
+    "svg"
   ],
   "types": {
     "desmos": {
@@ -113,6 +114,22 @@
       "specKeys": [
         "traces",
         "layout"
+      ],
+      "status": "available"
+    },
+    "svg": {
+      "defaultSize": [
+        560,
+        400
+      ],
+      "label": "SVG diagram",
+      "provider": "bundled",
+      "purpose": "arbitrary vector diagrams, flowcharts and mathematical figures drawn from a strict allowlist of SVG elements",
+      "renderer": "Native SVG (sanitized on the server)",
+      "requirement": "The markup is rebuilt from an allowlist on the server: no scripts, event handlers, foreignObject, image, external references or remote paint servers survive. A refused document is not stored.",
+      "requires": "",
+      "specKeys": [
+        "markup"
       ],
       "status": "available"
     },

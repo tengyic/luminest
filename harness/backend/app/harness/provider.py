@@ -112,7 +112,8 @@ def label(settings) -> str:
 
 def chat(settings, messages: Sequence[dict[str, Any]], *, max_tokens: int = 900,
          temperature: float = 0.2, usage_out: dict | None = None,
-         reasoning: str = 'auto', max_reply_chars: int | None = None) -> str | None:
+         reasoning: str = 'auto', max_reply_chars: int | None = None,
+         timeout: float | None = None) -> str | None:
     """One completion, or ``None``. Never raises: callers keep a declared fallback.
 
     With no model configured this returns ``None`` immediately and the caller reports
@@ -137,17 +138,24 @@ def chat(settings, messages: Sequence[dict[str, Any]], *, max_tokens: int = 900,
     default guard is sized for a chat turn; a self-contained HTML document is
     legitimately larger, and discarding it as if the model had failed would hide a
     complete artefact.
+
+    ``timeout`` overrides the provider's own (long, agentic) timeout for one call. A
+    lecture compile is a single synchronous request on the client: if the global
+    ``HARNESS_TUTOR_TIMEOUT_SECONDS`` is raised for the tool-calling tutor, that must not
+    let a stalled compile hold the lecture screen for minutes. Callers with a bounded
+    budget pass a shorter one; the deterministic fallback returns promptly instead.
     """
     if not available(settings):
         meter_usage(usage_out, outcome='fallback')
         return None
     cfg = model_config.effective(settings)
     ceiling = MAX_REPLY_CHARS if max_reply_chars is None else int(max_reply_chars)
+    budget = cfg.provider_timeout if timeout is None else max(1.0, float(timeout))
     started = time.monotonic()
     headers = {'Authorization': f'Bearer {cfg.provider_key}'} if cfg.provider_key else {}
     finish_reason = ''
     try:
-        with httpx.Client(timeout=cfg.provider_timeout, follow_redirects=False,
+        with httpx.Client(timeout=budget, follow_redirects=False,
                           trust_env=False) as client:
             if cfg.provider == 'ollama':
                 response = client.post(cfg.provider_url.rstrip('/') + '/api/chat', json={
@@ -198,7 +206,8 @@ def chat(settings, messages: Sequence[dict[str, Any]], *, max_tokens: int = 900,
 
 def chat_tools(settings, messages: Sequence[dict[str, Any]], *, tools: Sequence[dict[str, Any]],
                tool_choice: str | dict = 'auto', max_tokens: int = 1200,
-               temperature: float = 0.2, usage_out: dict | None = None) -> dict[str, Any] | None:
+               temperature: float = 0.2, usage_out: dict | None = None,
+               reasoning: str = 'auto') -> dict[str, Any] | None:
     """One completion with native OpenAI function calling, or ``None`` on any failure.
 
     Same never-raise contract as :func:`chat`: a missing configuration, a timeout or a
@@ -217,7 +226,9 @@ def chat_tools(settings, messages: Sequence[dict[str, Any]], *, tools: Sequence[
     DeepSeek (and other reasoning models) may return a ``reasoning_content`` field
     alongside ``content``; it is captured under ``reasoning`` and never merged into the
     answer text, because surfacing a chain of thought is a product decision, not a
-    provider accident.
+    provider accident. ``reasoning='off'`` sends ``reasoning_effort: 'none'`` on the
+    chat/completions wire: a learner turn that never displays the trace must not pay
+    for generating one. Ollama's option surface is left alone.
 
     Both wire flavours are OpenAI-shaped. Ollama exposes its *own* OpenAI-compatible
     ``/v1/chat/completions`` on the same host as ``/api/chat``; that is the endpoint
@@ -267,10 +278,14 @@ def chat_tools(settings, messages: Sequence[dict[str, Any]], *, tools: Sequence[
     try:
         with httpx.Client(timeout=cfg.provider_timeout, follow_redirects=False,
                           trust_env=False) as client:
-            response = client.post(completions_base + '/chat/completions', json={
-                'model': cfg.provider_model, 'messages': content_locale.apply(messages),
-                'tools': wire_tools, 'tool_choice': tool_choice,
-                'max_tokens': max_tokens, 'temperature': temperature}, headers=headers)
+            wire_body = {'model': cfg.provider_model,
+                         'messages': content_locale.apply(messages),
+                         'tools': wire_tools, 'tool_choice': tool_choice,
+                         'max_tokens': max_tokens, 'temperature': temperature}
+            if (reasoning == 'off' and cfg.provider != 'ollama'):
+                wire_body['reasoning_effort'] = 'none'
+            response = client.post(completions_base + '/chat/completions',
+                                   json=wire_body, headers=headers)
             response.raise_for_status()
             if len(response.content) > MAX_REPLY_CHARS * 4:
                 meter_usage(usage_out, started=started, outcome='error')

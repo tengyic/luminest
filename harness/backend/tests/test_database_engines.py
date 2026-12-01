@@ -278,12 +278,16 @@ def test_an_upgraded_database_keeps_its_rows_and_gains_the_new_schema(monkeypatc
                     goal='Keep going', daily_minutes=20, role='learner', status='active',
                     course_id='integrated_math_1', created_at=1.0))
         db.commit()
+    from app.user_scope import unscoped
     with engine.begin() as connection:
         # Roll the schema back to v7: drop the v8 column and both v9/v11 tables.
-        connection.execute(text('ALTER TABLE assessments DROP COLUMN delay_days'))
-        connection.execute(text('DROP TABLE procedure_runs'))
-        connection.execute(text('DROP TABLE flashcards'))
-        connection.execute(text('UPDATE schema_version SET version = 7'))
+        # This is operator-level test setup, not application DML: the tenant guard
+        # requires the same audited reason a migration would supply.
+        with unscoped('test setup: roll the schema back to v7'):
+            connection.execute(text('ALTER TABLE assessments DROP COLUMN delay_days'))
+            connection.execute(text('DROP TABLE procedure_runs'))
+            connection.execute(text('DROP TABLE flashcards'))
+            connection.execute(text('UPDATE schema_version SET version = 7'))
 
     assert 'procedure_runs' not in inspect(engine).get_table_names()
 

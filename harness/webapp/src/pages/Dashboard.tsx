@@ -1,8 +1,25 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type { CapabilitiesResponse, Concept, CurriculumResponse } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
+
+// Mirrors backend/app/course_builder.py. The browser checks the same three bars
+// before spending a request, and shows progress instead of a naked 422. The
+// backend remains authoritative: it still checks extractable concepts.
+const MIN_SOURCE_CHARS = 400;
+const MIN_SOURCE_WORDS = 80;
+const MIN_SOURCE_PARAGRAPHS = 2;
+const WORD = /[A-Za-z0-9][A-Za-z0-9'’_-]*/g;
+
+function sourceStats(value: string) {
+  const text = value.trim();
+  return {
+    characters: text.length,
+    words: text.match(WORD)?.length ?? 0,
+    paragraphs: text.split(/\n[ \t]*\n+/).filter((part) => part.trim()).length,
+  };
+}
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -31,10 +48,22 @@ export default function Dashboard() {
     load();
   }, [load]);
 
+  const stats = useMemo(() => sourceStats(text), [text]);
+  const sourceProblem =
+    stats.characters < MIN_SOURCE_CHARS || stats.words < MIN_SOURCE_WORDS
+      ? `Add more source text: at least ${MIN_SOURCE_CHARS} characters and ${MIN_SOURCE_WORDS} words are needed. You have ${stats.characters} characters and ${stats.words} words.`
+      : stats.paragraphs < MIN_SOURCE_PARAGRAPHS
+        ? `Add at least ${MIN_SOURCE_PARAGRAPHS} paragraphs separated by blank lines. The extractor needs more than one block to infer a prerequisite order.`
+        : null;
+
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
     setError(null);
     if (!text.trim()) return;
+    if (sourceProblem) {
+      setError(sourceProblem);
+      return;
+    }
     setBusy(true);
     try {
       const res = await api.createCourse({ text: text.trim(), title: title.trim() || undefined });
@@ -63,7 +92,8 @@ export default function Dashboard() {
         </p>
         {caps && (
           <p className="muted small">
-            {enabledCount}/{caps.capabilities.length} capabilities enabled for this build.
+            {enabledCount}/{caps.capabilities.length} backend capabilities ready. This browser
+            client is a focused learning loop, not a port of the macOS app's full toolset.
           </p>
         )}
       </section>
@@ -81,6 +111,10 @@ export default function Dashboard() {
             rows={7}
             placeholder="Paste a chapter, article, or your own notes. Luminest extracts concepts, orders them, and writes quiz questions."
           />
+          <p className="muted small">
+            Needs ≥{MIN_SOURCE_CHARS} characters, ≥{MIN_SOURCE_WORDS} words, ≥{MIN_SOURCE_PARAGRAPHS} paragraphs.
+            Now: {stats.characters} chars · {stats.words} words · {stats.paragraphs} paragraphs.
+          </p>
           {error && <div className="error">{error}</div>}
           <button className="primary" disabled={busy} type="submit">
             {busy ? 'Building…' : 'Build course'}

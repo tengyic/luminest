@@ -1,5 +1,22 @@
 import Foundation
 
+/// The URLSession timeout budgets, kept in one place so a regression test can pin the
+/// invariant that matters: a long-lived request's *total* cap must exceed a real lecture
+/// compile (~51 s measured), or the lecture dies with NSURLErrorTimedOut mid-compile.
+enum APISessionPolicy {
+    static let standardRequest: TimeInterval = 25
+    static let standardResource: TimeInterval = 45
+    static let longRequest: TimeInterval = 300
+    static let longResource: TimeInterval = 900
+
+    static func configuration(request: TimeInterval, resource: TimeInterval) -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = request
+        config.timeoutIntervalForResource = resource
+        return config
+    }
+}
+
 @MainActor final class APIClient {
     var endpoint: String
     var token: String?
@@ -8,22 +25,27 @@ import Foundation
     /// and then a provider call and then another tool, so it can take minutes, and the
     /// default 45 s resource timeout would abort a healthy lesson mid-sentence.
     private let streamSession: URLSession
+    /// A session for endpoints that do one long piece of server work before returning a
+    /// single response — the 45-minute lecture compile in particular. A per-request
+    /// `timeoutInterval` only bounds the wait *between* packets; the session's
+    /// `timeoutIntervalForResource` bounds the whole request. The default session caps
+    /// that at 45 s, so a ~50 s compile died with NSURLErrorTimedOut ("请求超时") however
+    /// large a `timeout:` the caller passed. This session leaves room for the compile
+    /// while still bounding it to 15 minutes.
+    private let longSession: URLSession
     init(endpoint: String) {
         self.endpoint = endpoint
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 25
-        config.timeoutIntervalForResource = 45
-        session = URLSession(configuration: config)
-        let streamConfig = URLSessionConfiguration.ephemeral
-        streamConfig.timeoutIntervalForRequest = 300
-        streamConfig.timeoutIntervalForResource = 900
-        streamSession = URLSession(configuration: streamConfig)
+        session = URLSession(configuration: APISessionPolicy.configuration(
+            request: APISessionPolicy.standardRequest, resource: APISessionPolicy.standardResource))
+        streamSession = URLSession(configuration: APISessionPolicy.configuration(
+            request: APISessionPolicy.longRequest, resource: APISessionPolicy.longResource))
+        longSession = URLSession(configuration: APISessionPolicy.configuration(
+            request: APISessionPolicy.longRequest, resource: APISessionPolicy.longResource))
     }
     func cancelAll() {
         session.invalidateAndCancel()
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 25
-        session = URLSession(configuration: config)
+        session = URLSession(configuration: APISessionPolicy.configuration(
+            request: APISessionPolicy.standardRequest, resource: APISessionPolicy.standardResource))
     }
     static func validateEndpoint(_ text: String) throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -37,7 +59,8 @@ import Foundation
         }
         return trimmed
     }
-    func data(_ path: String, method: String = "GET", body: [String: Any]? = nil, query: [URLQueryItem] = [], timeout: TimeInterval? = nil) async throws -> Data {
+    func data(_ path: String, method: String = "GET", body: [String: Any]? = nil, query: [URLQueryItem] = [], timeout: TimeInterval? = nil,
+              longWait: Bool = false) async throws -> Data {
         guard var components = URLComponents(string: endpoint + "/api/v1" + path) else { throw AppFailure(message: "Invalid server address.", status: nil) }
         if !query.isEmpty { components.queryItems = query }
         guard let url = components.url else { throw AppFailure(message: "Invalid request URL.", status: nil) }
@@ -54,7 +77,7 @@ import Foundation
                          forHTTPHeaderField: "Accept-Language")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await (longWait ? longSession : session).data(for: request)
         guard let response = response as? HTTPURLResponse else { throw AppFailure(message: "The server returned an invalid response.", status: nil) }
         guard (200..<300).contains(response.statusCode) else {
             let j = (try? JSONDecoder().decode(JSON.self, from: data)) ?? .null
@@ -83,8 +106,11 @@ import Foundation
         }
     }
 
-    func json(_ path: String, method: String = "GET", body: [String: Any]? = nil, query: [URLQueryItem] = []) async throws -> JSON {
-        let d = try await data(path, method: method, body: body, query: query)
+    func json(_ path: String, method: String = "GET", body: [String: Any]? = nil,
+              query: [URLQueryItem] = [], timeout: TimeInterval? = nil,
+              longWait: Bool = false) async throws -> JSON {
+        let d = try await data(path, method: method, body: body, query: query, timeout: timeout,
+                               longWait: longWait)
         return d.isEmpty ? .null : try JSONDecoder().decode(JSON.self, from: d)
     }
 
@@ -105,6 +131,15 @@ import Foundation
             return field.isEmpty ? message : "\(field): \(message)"
         }
         if !problems.isEmpty { return problems.joined(separator: "; ") }
+        // Policy refusals (course authoring among them) return a *structured* detail
+        // object with `reason` and `detail`. Reading only the scalar form turned a
+        // specific "too few concepts" into "Request failed (HTTP 422)", which sent
+        // learners looking for a network fault instead of editing their source.
+        let structured = body["detail"]
+        for key in ["reason", "detail"] {
+            let sentence = structured.text(key, fallback: "")
+            if !sentence.isEmpty { return sentence }
+        }
         return body.text("detail", fallback: body["detail"].text("message", fallback: body.text("error", fallback: body.text("message", fallback: "Request failed (HTTP \(status))."))))
     }
 

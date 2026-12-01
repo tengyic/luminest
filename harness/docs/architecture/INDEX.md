@@ -10,15 +10,17 @@ so a moved or deleted file fails the suite rather than leaving a plausible-looki
 Read this with [`ARCHITECTURE_DEEP_DIVE.md`](ARCHITECTURE_DEEP_DIVE.md) for the shape of the
 system — control flow, algorithms and the exact constants — and the ADRs for the rules:
 [ADR-0001](ADR-0001-architecture-principles.md),
-[ADR-0003](ADR-0003-native-boundaries.md), [ADR-0004](ADR-0004-api-contract-discipline.md).
+[ADR-0003](ADR-0003-native-boundaries.md), [ADR-0004](ADR-0004-api-contract-discipline.md),
+[ADR-0005](ADR-0005-database-migration-policy.md),
+[ADR-0006](ADR-0006-no-duplicated-business-logic.md),
+[ADR-0007](ADR-0007-materials-connectors.md) and
+[ADR-0008](ADR-0008-mcp-boundary.md).
 
-Two further ADRs are *cited by* the ones above but were never written in this tree:
-**ADR-0005** (database migration policy) and **ADR-0006** (no duplicated business logic).
-This paragraph used to link them as if they existed. The policy they were meant to record
-is enforced in code instead — `backend/scripts/init_db.py` for additive migration,
-`backend/tests/test_schema_equivalence.py` for model/DDL parity, and
-`backend/tests/test_security_contract.py` for the TTL constants ADR-0001 names. Treat the
-missing files as a documentation gap, not as absent policy.
+ADR-0005 and ADR-0006 were cited by the ones above but missing until 2026-11-24. They now
+record the policy that was already enforced in code — `backend/scripts/init_db.py` for
+additive migration, `backend/tests/test_schema_equivalence.py` for model/DDL parity, and
+`backend/tests/test_security_contract.py` for the TTL constants ADR-0001 names — so a
+reader no longer has to reconstruct it from guards.
 
 **A note on a moving tree.** During this documentation pass two relocations were in
 flight: the account family moved from `backend/app/main.py` into

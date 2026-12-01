@@ -202,7 +202,12 @@ def run_agent(settings, messages: list[dict[str, Any]], registry: Registry, ctx:
         _release(ctx)
         result = provider.chat_tools(settings, messages, tools=tools if tools is not None
                                      else _registry_tools(registry), max_tokens=max_tokens,
-                                     temperature=temperature, usage_out=usage_out)
+                                     temperature=temperature, usage_out=usage_out,
+                                     # A normal tutor turn never shows the hidden trace.
+                                     # Generating it anyway spends the token budget and
+                                     # adds seconds to every reply. Developer mode is the
+                                     # one place where the trace is deliberately visible.
+                                     reasoning='auto' if developer_mode else 'off')
         if result is None:
             yield {'type': 'error', 'message': 'The model call failed; no tool results were '
                                                'changed by this turn.'}

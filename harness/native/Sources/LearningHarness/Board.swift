@@ -102,14 +102,15 @@ final class BoardStore: ObservableObject {
 
     // ---------------------------------------------------------------- read
 
-    func loadExisting(_ id: String) async {
+    func loadExisting(_ id: String, createWhenMissing: Bool = true) async {
         guard let api else { return }
         wantedID = id
         do {
             let value = try await api.json("/boards/" + id)
             apply(BoardSnapshot.parse(value))
+            self.error = nil
         } catch {
-            if (error as? AppFailure)?.status == 404 {
+            if (error as? AppFailure)?.status == 404 && createWhenMissing {
                 // A missing board is a fresh board — and it must be *created*, not
                 // just tolerated. Leaving boardID empty here meant every later
                 // ``sync`` hit its ``!boardID.isEmpty`` guard and dropped the
@@ -117,7 +118,7 @@ final class BoardStore: ObservableObject {
                 // worked and remembered nothing.
                 await create(id: id, title: id)
             } else {
-                self.error = error.localizedDescription
+                self.error = (error as? AppFailure)?.message ?? error.localizedDescription
             }
         }
     }
@@ -139,7 +140,15 @@ final class BoardStore: ObservableObject {
             apply(BoardSnapshot.parse(value))
             self.error = nil
         } catch {
-            self.error = error.localizedDescription
+            if (error as? AppFailure)?.status == 409 && !id.isEmpty {
+                // The board already exists (usually the tutor created it a moment
+                // earlier). Re-open it instead of leaving an empty canvas whose undo
+                // stack can never become usable. A GET that 404s here means the id
+                // belongs to a different account, so do not retry the create.
+                await loadExisting(id, createWhenMissing: false)
+                return
+            }
+            self.error = (error as? AppFailure)?.message ?? error.localizedDescription
         }
     }
 

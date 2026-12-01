@@ -101,8 +101,10 @@ def learner(settings):
 def db(settings):
     """A session against the same database the ``learner`` fixture registered into."""
     from app.db import Base, make_database
+    from app.user_scope import unscoped
     engine, factory = make_database(settings)
-    Base.metadata.create_all(engine)
+    with unscoped('test schema setup'):
+        Base.metadata.create_all(engine)
     session = factory()
     try:
         yield session
@@ -130,8 +132,12 @@ def _run_count(db):
     """
     from sqlalchemy import select
     from app.db import PlaygroundRun
+    from app.user_scope import unscoped
     db.rollback()
-    return len(db.scalars(select(PlaygroundRun)).all())
+    # This helper deliberately counts every learner's runs; the audited hatch records
+    # why a cross-user read is legitimate here.
+    with unscoped('test assertion: count all playground runs'):
+        return len(db.scalars(select(PlaygroundRun)).all())
 
 
 def _some_slug():

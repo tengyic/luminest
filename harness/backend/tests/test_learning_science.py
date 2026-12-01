@@ -282,6 +282,11 @@ def test_transfer_item_family_never_appeared_in_practice(client):
     assert item['progress']['transfer']['delay_days'] == 7
     # The falsifiable claim: this family genuinely never appeared in practice.
     assert family_of(item['concept_id']) not in practiced
+    # Learner-facing copy stays short; the citation belongs only in the technical
+    # reason behind the "show the technical reason" disclosure.
+    assert item['reason_key'] == 'question.reason.transfer'
+    assert 'Karpicke' not in item['learner_reason']
+    assert 'Karpicke' in item['selection_reason']
     # Answer the whole assessment (6 items, one per transfer-eligible concept).
     for _ in range(6):
         internal = QUESTIONS[item['id']]
@@ -413,10 +418,14 @@ def test_migration_008_upgrades_a_v7_database(tmp_path, monkeypatch):
     engine, _ = make_database(settings)
     try:
         initialize(engine)
+        from app.user_scope import unscoped
         with engine.begin() as connection:
-            connection.execute(text('DROP TABLE experiment_exposures'))
-            connection.execute(text('ALTER TABLE assessments DROP COLUMN delay_days'))
-            connection.execute(text('UPDATE schema_version SET version = 7 WHERE id = 1'))
+            # Operator-level test setup: roll forward from a real v7 shape. The
+            # tenant guard requires an audited reason for DDL on learner tables.
+            with unscoped('test setup: roll the schema back to v7'):
+                connection.execute(text('DROP TABLE experiment_exposures'))
+                connection.execute(text('ALTER TABLE assessments DROP COLUMN delay_days'))
+                connection.execute(text('UPDATE schema_version SET version = 7 WHERE id = 1'))
         inspector = inspect(engine)
         assert 'delay_days' not in {c['name'] for c in inspector.get_columns('assessments')}
         initialize(engine)

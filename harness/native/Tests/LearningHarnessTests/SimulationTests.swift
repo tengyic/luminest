@@ -66,6 +66,22 @@ final class SimulationTests: XCTestCase {
         XCTAssertEqual(SimulationMath.parameters(ratio).first?.value,0)
         XCTAssertEqual(SimulationMath.result(kind:"ratio",parameters:["value":-10]),0)
     }
+    /// The reported Buffer Action failure came from a valid concept-map schema with
+    /// zero parameters being treated as an invalid live simulation. A broken numeric
+    /// range must likewise degrade to a safe slider, not to "unsupported schema".
+    func testInvalidBoundsAreNormalisedInsteadOfRejectingTheSimulation() throws {
+        let schema = try JSON.make(["kind": "linear", "parameters": [
+            ["id": "value", "min": 10, "max": 1, "value": 400],
+            ["id": "m", "min": -10, "max": -10, "value": -3]
+        ]])
+        // Strict validation still rejects malformed input at the trust boundary.
+        XCTAssertNil(SimulationParameter.parse(try JSON.make(["id": "m", "min": 5, "max": -5, "value": 0])))
+        let parameters = SimulationMath.parameters(schema)
+        XCTAssertEqual(parameters.count, 2)
+        XCTAssertTrue(parameters.allSatisfy { $0.range.lowerBound < $0.range.upperBound })
+        XCTAssertTrue(parameters.allSatisfy { $0.range.contains($0.value) })
+    }
+
     func testUndefinedSlopeAndFiniteGuards() {
         XCTAssertNil(SimulationMath.result(kind:"slope",parameters:["value":0]))
         XCTAssertNil(PlotMath.value(kind:"slope",x:2,parameters:["value":0]))

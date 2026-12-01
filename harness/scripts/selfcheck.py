@@ -16,13 +16,15 @@ in the file, or only text boxes.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import secrets
+import subprocess
 import sys
 import urllib.error
 import urllib.request
 import zipfile
-import io
+from pathlib import Path
 
 RESULTS: list[tuple[str, str, str]] = []
 
@@ -83,21 +85,54 @@ def pictures(node) -> list[dict]:
     return found
 
 
+def emit(fmt: str) -> int:
+    """Print the report once, in the shape an agent or a human asked for."""
+    failed = [name for mark, name, _ in RESULTS if mark == 'FAIL']
+    verdict = 'all checks passed' if not failed else 'failed -> ' + ', '.join(failed)
+    if fmt == 'json':
+        print(json.dumps({
+            'schema': 'luminest.doctor/1',
+            'verdict': verdict,
+            'ok': not failed,
+            'checks': [{'mark': mark, 'name': name, 'detail': detail}
+                       for mark, name, detail in RESULTS],
+            'failed': failed,
+        }, ensure_ascii=False, indent=2))
+    else:
+        print()
+        width = max((len(name) for _, name, _ in RESULTS), default=0)
+        for mark, name, detail in RESULTS:
+            print(f'{mark:4}  {name:{width}}  {detail}')
+        print()
+        print('verdict:', verdict)
+    return 0 if not failed else 1
+
+
+def contract_check() -> tuple[bool, str]:
+    """The frozen OpenAPI contract is part of 'does this build actually work'."""
+    harness = Path(__file__).resolve().parents[1]
+    result = subprocess.run([sys.executable, str(harness / 'backend' / 'scripts' / 'openapi_contract.py'),
+                             '--check'], cwd=harness / 'backend', capture_output=True, text=True)
+    return result.returncode == 0, (result.stdout or result.stderr).strip()[:200]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--base', default='http://127.0.0.1:8877')
     parser.add_argument('--concept', default='biology_active_transport_against_a_gradient')
     parser.add_argument('--course', default='biology')
+    parser.add_argument('--format', choices=('text', 'json'), default='text')
     args = parser.parse_args()
     base = args.base
+
+    ok, detail = contract_check()
+    record('openapi contract', ok, detail)
 
     status, health = call(base, '/health')
     record('health ready', status == 200 and bool(health.get('ready')),
            f'{status} tutor={(health.get("tutor") or {}).get("state")}')
     if status != 200:
-        for mark, name, detail in RESULTS:
-            print(f'{mark:4} {name:34} {detail}')
-        return 2
+        return emit(args.format)
 
     email = f'selfcheck-{secrets.token_hex(4)}@probe.test'
     status, body = call(base, '/api/v1/auth/register',
@@ -105,9 +140,7 @@ def main() -> int:
     token = body.get('token', '') if status == 201 else ''
     record('register', status == 201, f'{status} role={(body.get("user") or {}).get("role")}')
     if not token:
-        for mark, name, detail in RESULTS:
-            print(f'{mark:4} {name:34} {detail}')
-        return 2
+        return emit(args.format)
 
     status, me = call(base, '/api/v1/me', {'course_id': args.course}, token, method='PATCH')
     record('enrol', status == 200, f'{status} course={me.get("course_id")}')
@@ -182,14 +215,7 @@ def main() -> int:
         else:
             record('pptx carries pictures', False if status else None, f'export status {status}')
 
-    print()
-    width = max(len(name) for _, name, _ in RESULTS)
-    for mark, name, detail in RESULTS:
-        print(f'{mark:4}  {name:{width}}  {detail}')
-    failed = [name for mark, name, _ in RESULTS if mark == 'FAIL']
-    print()
-    print('verdict:', 'all checks passed' if not failed else 'failed -> ' + ', '.join(failed))
-    return 0 if not failed else 1
+    return emit(args.format)
 
 
 if __name__ == '__main__':

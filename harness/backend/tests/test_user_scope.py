@@ -8,12 +8,13 @@ hatch use is audited.
 """
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.db import State, User, make_database
 from app.main import create_app
-from app.user_scope import (USER_SCOPED_TABLES, UnsafeQueryError, clear_unscoped_events,
-                            install, installed, unscoped, unscoped_events)
+from app.user_scope import (REVIEWED_USER_SCOPED_TABLES, USER_SCOPED_TABLES,
+                            UnsafeQueryError, clear_unscoped_events, for_user, install,
+                            installed, scoped_tables, unscoped, unscoped_events)
 from test_api import account, settings, client  # noqa: F401
 
 
@@ -113,6 +114,73 @@ def test_guard_covers_the_whole_user_scoped_surface(settings):
     real = set(Base.metadata.tables)
     missing = USER_SCOPED_TABLES - real
     assert not missing, f'USER_SCOPED_TABLES names tables that no longer exist: {sorted(missing)}'
+
+
+def test_new_tables_are_guarded_without_manual_registration(settings):
+    """A NOT NULL user_id is enough: new tables default-deny, not default-allow."""
+    derived = scoped_tables() - REVIEWED_USER_SCOPED_TABLES
+    assert {'playground_runs', 'procedure_runs'} <= derived
+
+
+def test_insert_without_a_user_id_raises(settings):
+    app = create_app(settings)
+    with TestClient(app):
+        with app.state.factory() as db:
+            db.add(State(concept_id='fractions', data={'mastery': 0.4}))
+            with pytest.raises(UnsafeQueryError) as exc:
+                db.flush()
+            assert 'INSERT' in str(exc.value)
+            assert 'learning_states' in str(exc.value)
+
+
+def test_for_user_rejects_a_different_owner(settings):
+    app = create_app(settings)
+    with TestClient(app):
+        with app.state.factory() as db:
+            with for_user('alice'):
+                db.add(State(user_id='bob', concept_id='fractions', data={}))
+                with pytest.raises(UnsafeQueryError) as exc:
+                    db.flush()
+            assert 'bob' in str(exc.value) or 'alice' in str(exc.value)
+
+
+def test_bulk_update_without_a_scope_predicate_raises(settings):
+    app = create_app(settings)
+    with TestClient(app):
+        _two_users_with_states(app)
+        with app.state.factory() as db:
+            with pytest.raises(UnsafeQueryError) as exc:
+                db.query(State).filter(State.concept_id == 'fractions').update(
+                    {'data': {'mastery': 0.5}}, synchronize_session=False)
+            assert 'UPDATE' in str(exc.value)
+
+
+def test_raw_sql_on_a_user_scoped_table_requires_an_audited_reason(settings):
+    app = create_app(settings)
+    with TestClient(app):
+        with app.state.factory() as db:
+            with pytest.raises(UnsafeQueryError) as exc:
+                db.execute(text('SELECT id FROM learning_states'))
+            assert 'Raw SQL' in str(exc.value)
+        clear_unscoped_events()
+        with app.state.factory() as db:
+            with unscoped('operator export for a support ticket'):
+                rows = db.execute(text('SELECT id FROM learning_states')).all()
+        assert isinstance(rows, list)
+        assert unscoped_events()[-1][1] == 'operator export for a support ticket'
+
+
+def test_ddl_on_a_user_scoped_table_requires_an_audited_reason(settings):
+    app = create_app(settings)
+    with TestClient(app):
+        ddl = text('CREATE INDEX IF NOT EXISTS scope_guard_probe ON learning_states (user_id)')
+        with pytest.raises(UnsafeQueryError) as exc:
+            with app.state.engine.begin() as connection:
+                connection.execute(ddl)
+        assert 'DDL' in str(exc.value)
+        with unscoped('operator schema maintenance'):
+            with app.state.engine.begin() as connection:
+                connection.execute(ddl)
 
 
 def test_live_api_traffic_runs_under_the_guard(client):

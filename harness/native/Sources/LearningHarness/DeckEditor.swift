@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import WebKit
 
 // The slide editor: a real 1:1 PPTX surface inside the app.
 //
@@ -97,6 +98,7 @@ struct DeckElement: Codable, Equatable, Identifiable {
     var shape: String?
     var points: [[Double]]?
     var table: DeckTableBody?
+    var svg: DeckSVGRef?
 
     var frame: CGRect { CGRect(x: x, y: y, width: max(w, 1), height: max(h, 1)) }
     var isText: Bool { kind == "text" || kind == "formula" }
@@ -108,8 +110,48 @@ struct DeckElement: Codable, Equatable, Identifiable {
         case "image": return image?.alt?.isEmpty == false ? (image?.alt ?? "Image") : "Image"
         case "shape": return shape ?? "Shape"
         case "table": return "Table (\(table?.rows.count ?? 0) rows)"
+        case "svg": return svg?.alt?.isEmpty == false ? (svg?.alt ?? "Figure") : "Figure"
         default: return kind
         }
+    }
+}
+
+/// A generated vector figure. The markup is rebuilt from an allowlist on the server before
+/// it reaches this model; the editor paints it as an image, never as live HTML.
+struct DeckSVGRef: Codable, Equatable {
+    var markup: String
+    var alt: String?
+}
+
+/// Paints a server-sanitized SVG as an <img> inside a WKWebView, never as inline HTML.
+/// An image context does not execute script even if a sanitizer regression ever slipped
+/// one through, which is the same defence the web visual adapter uses.
+struct DeckSVGImage: NSViewRepresentable {
+    let markup: String
+
+    func makeNSView(context: Context) -> WKWebView {
+        let view = WKWebView(frame: .zero)
+        view.setValue(false, forKey: "drawsBackground")
+        view.allowsBackForwardNavigationGestures = false
+        view.allowsMagnification = false
+        load(into: view)
+        return view
+    }
+
+    func updateNSView(_ view: WKWebView, context: Context) {
+        load(into: view)
+    }
+
+    private func load(into view: WKWebView) {
+        guard let data = markup.data(using: .utf8) else { return }
+        // Base64 in a data URL keeps the markup opaque to the HTML parser around it: a
+        // quote or angle bracket in the figure cannot break out into the host document.
+        let encoded = data.base64EncodedString()
+        let html = "<html><head><meta charset='utf-8'>"
+            + "<style>html,body{margin:0;background:transparent;width:100%;height:100%}"
+            + "img{display:block;width:100%;height:100%;object-fit:contain}</style>"
+            + "</head><body><img src='data:image/svg+xml;base64,\(encoded)'></body></html>"
+        view.loadHTMLString(html, baseURL: nil)
     }
 }
 
@@ -872,6 +914,9 @@ struct DeckEditorView: View {
         return Group {
             if element.kind == "image", let sha = element.image?.sha256, let image = editor.images[sha] {
                 Image(nsImage: image).resizable().scaledToFill()
+            } else if element.kind == "svg", let markup = element.svg?.markup, !markup.isEmpty {
+                // A thumbnail of the vector figure, scaled into the rail card.
+                DeckSVGImage(markup: markup).scaledToFit()
             } else if element.isText {
                 Text(element.text?.paragraphs.first?.plain.prefix(24) ?? "")
                     .font(.system(size: max(3, CGFloat(element.style?.size ?? 18) * scale * 0.9)))
@@ -929,6 +974,7 @@ struct DeckEditorView: View {
         ZStack {
             switch element.kind {
             case "image": imageView(element)
+            case "svg": svgView(element)
             case "shape": shapeView(element)
             case "table": tableView(element)
             default: textView(element)
@@ -1003,6 +1049,20 @@ struct DeckEditorView: View {
                         Text(element.image?.alt ?? "Image unavailable")
                             .font(.system(size: 10)).foregroundStyle(Palette.secondary)
                     }
+                }
+            }
+        }
+    }
+
+    private func svgView(_ element: DeckElement) -> some View {
+        Group {
+            if let markup = element.svg?.markup, !markup.isEmpty {
+                DeckSVGImage(markup: markup)
+            } else {
+                ZStack {
+                    Rectangle().fill(Palette.muted)
+                    Text("Figure unavailable").font(.system(size: 10))
+                        .foregroundStyle(Palette.secondary)
                 }
             }
         }

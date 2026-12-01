@@ -283,6 +283,8 @@ struct OfflineBanner: View {
 /// "field: message" so the offending field is named.
 enum FailureCause {
     case validation
+    case accountExists
+    case invalidCredentials
     case unreachable
     case timedOut
     case unauthorized
@@ -291,9 +293,18 @@ enum FailureCause {
 
     init(_ error: Error) {
         if let failure = error as? AppFailure, let status = failure.status {
+            let detail = failure.message.lowercased()
             switch status {
             case 422:
                 self = .validation
+            case 409 where detail.contains("already exists"):
+                // A repeat signup has a next move that retrying cannot provide.
+                self = .accountExists
+            case 401 where detail.contains("invalid email or password"):
+                // A bad password is not an expired session. Sending the learner to
+                // "sign in again" from the sign-in form was the exact dead end that
+                // produced the screenshot this classification replaces.
+                self = .invalidCredentials
             case 401, 403:
                 self = .unauthorized
             case 500...599:
@@ -344,6 +355,8 @@ enum FailureCause {
     var icon: String {
         switch self {
         case .validation: return "exclamationmark.triangle"
+        case .accountExists: return "person.crop.circle.badge.exclamationmark"
+        case .invalidCredentials: return "key.fill"
         case .unreachable: return "wifi.exclamationmark"
         case .timedOut: return "clock"
         case .unauthorized: return "lock"
@@ -355,6 +368,8 @@ enum FailureCause {
     var titleKey: String {
         switch self {
         case .validation: return "state.validation.title"
+        case .accountExists: return "state.accountExists.title"
+        case .invalidCredentials: return "state.invalidCredentials.title"
         case .unreachable: return "state.offline.title"
         case .timedOut, .unauthorized, .server, .unknown: return "state.error.title"
         }
@@ -364,6 +379,8 @@ enum FailureCause {
     var messageKey: String {
         switch self {
         case .validation: return "state.validation.detail"
+        case .accountExists: return "state.accountExists.detail"
+        case .invalidCredentials: return "state.invalidCredentials.detail"
         case .unreachable: return "error.network"
         case .timedOut: return "error.timeout"
         case .unauthorized: return "error.unauthorized"
@@ -380,13 +397,15 @@ enum FailureCause {
     var surfacesServerSentence: Bool {
         switch self {
         case .validation, .server, .unknown: return true
+        case .accountExists: return false
+        case .invalidCredentials: return false
         case .unreachable, .timedOut, .unauthorized: return false
         }
     }
 
     var tint: Color {
         switch self {
-        case .validation: return Palette.terracotta
+        case .validation, .accountExists, .invalidCredentials: return Palette.terracotta
         case .unreachable, .timedOut: return Palette.peachDeep
         case .unauthorized: return Palette.slate
         case .server, .unknown: return Palette.secondary
